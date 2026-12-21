@@ -1,5 +1,5 @@
 use clap::Parser;
-use immota_core::{core_db_path, log_security_event, open_core_db};
+use immota_core::{core_db_path, get_config, log_security_event, open_core_db};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -8,14 +8,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Parser)]
-#[command(name = "immota-wall", version, about = "Immota Inbound WAF & Reverse Proxy")]
+#[command(name = "immota-wall", version, about = "Immota Inbound WAF")]
 struct Cli {
     /// Public/LAN listen address
     #[arg(short, long, default_value = "0.0.0.0:8088")]
     bind: String,
-    /// Protected internal backend service
-    #[arg(short, long, default_value = "127.0.0.1:3000")]
-    target: String,
+    /// Protected internal backend service (overrides SQLite config)
+    #[arg(short, long)]
+    target: Option<String>,
+    /// Max requests per minute per IP (overrides SQLite config)
+    #[arg(short, long)]
+    rpm: Option<u32>,
 }
 
 fn inspect_payload(raw: &str) -> Option<&'static str> {
@@ -30,9 +33,7 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
         ("/etc/passwd", "lfi_probe"),
     ];
     for (pat, reason) in rules {
-        if low.contains(pat) {
-            return Some(reason);
-        }
+        if low.contains(pat) { return Some(reason); }
     }
     None
 }
@@ -40,15 +41,24 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    let (mut db_tgt, mut db_rpm) = ("127.0.0.1:3000".to_string(), 60u32);
+    if let Ok(conn) = open_core_db(&core_db_path()) {
+        db_tgt = get_config(&conn, "wall", "target", "127.0.0.1:3000");
+        db_rpm = get_config(&conn, "wall", "rpm", "60").parse().unwrap_or(60);
+    }
+
+    let target = cli.target.unwrap_or(db_tgt);
+    let max_rpm = cli.rpm.unwrap_or(db_rpm);
+
     let listener = TcpListener::bind(&cli.bind).await?;
     let rates: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    println!("[SYS] immota-wall guarding {} -> {}", cli.bind, cli.target);
+    println!("[SYS] immota-wall {} -> {} ({} rpm)", cli.bind, target, max_rpm);
 
     loop {
         let (mut client, peer) = listener.accept().await?;
-        let target = cli.target.clone();
+        let tgt = target.clone();
         let rmap = Arc::clone(&rates);
 
         tokio::spawn(async move {
@@ -61,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     false
                 } else {
                     entry.0 += 1;
-                    entry.0 > 60
+                    entry.0 > max_rpm
                 }
             };
 
@@ -86,7 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
 
-            if let Ok(mut up) = TcpStream::connect(&target).await {
+            if let Ok(mut up) = TcpStream::connect(&tgt).await {
                 let _ = up.write_all(&buf[..n]).await;
                 let _ = copy_bidirectional(&mut client, &mut up).await;
             }
