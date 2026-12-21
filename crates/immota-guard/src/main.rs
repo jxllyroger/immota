@@ -1,5 +1,7 @@
+use chrono::{Duration, Utc};
 use clap::{Parser, Subcommand};
 use immota_core::{core_db_path, log_security_event, open_core_db};
+use rusqlite::params;
 use std::process::Command;
 
 #[derive(Parser)]
@@ -12,25 +14,93 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Block all inbound traffic from an IP address
-    Ban { ip: String },
+    Ban {
+        ip: String,
+        #[arg(short, long, default_value = "manual_ban")]
+        reason: String,
+        /// Auto-expire ban after N seconds (0 = permanent)
+        #[arg(short, long, default_value_t = 3600)]
+        ttl: i64,
+    },
     /// Unblock a previously banned IP address
     Unban { ip: String },
+    /// Remove expired bans automatically
+    Prune,
+    /// List active tracked bans
+    Ls,
     /// Show active host firewall status
     Status,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    let conn = open_core_db(&core_db_path())?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS bans (
+            ip TEXT PRIMARY KEY,
+            reason TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            expires_at TEXT NOT NULL DEFAULT ''
+        )",
+        [],
+    )?;
+    let _ = conn.execute(
+        "ALTER TABLE bans ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+
     match cli.cmd {
-        Cmd::Ban { ip } => {
+        Cmd::Ban { ip, reason, ttl } => {
             apply_ban(&ip, true);
-            record("BLOCK", &ip, "host_firewall_ban");
-            println!("[BLK] Banned inbound IP: {}", ip);
+            let now = Utc::now();
+            let exp = if ttl > 0 {
+                (now + Duration::seconds(ttl)).to_rfc3339()
+            } else {
+                String::new()
+            };
+            conn.execute(
+                "INSERT OR REPLACE INTO bans (ip, reason, ts, expires_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![&ip, &reason, &now.to_rfc3339(), &exp],
+            )?;
+            log_security_event(&conn, "guard", "IN", "BLOCK", &ip, &reason);
+            println!("[BLK] Banned {} ({}, ttl={}s)", ip, reason, ttl);
         }
         Cmd::Unban { ip } => {
             apply_ban(&ip, false);
-            record("ALLOW", &ip, "host_firewall_unban");
+            conn.execute("DELETE FROM bans WHERE ip = ?1", [&ip])?;
+            log_security_event(&conn, "guard", "IN", "ALLOW", &ip, "unbanned");
             println!("[OK ] Unbanned IP: {}", ip);
+        }
+        Cmd::Prune => {
+            let now = Utc::now().to_rfc3339();
+            let mut st = conn.prepare(
+                "SELECT ip FROM bans WHERE expires_at != '' AND expires_at <= ?1",
+            )?;
+            let mut rows = st.query([&now])?;
+            let mut expired = Vec::new();
+            while let Some(r) = rows.next()? {
+                expired.push(r.get::<_, String>(0)?);
+            }
+            for ip in expired {
+                apply_ban(&ip, false);
+                conn.execute("DELETE FROM bans WHERE ip = ?1", [&ip])?;
+                log_security_event(&conn, "guard", "IN", "ALLOW", &ip, "ttl_expired");
+                println!("[OK ] Expired ban removed: {}", ip);
+            }
+        }
+        Cmd::Ls => {
+            let mut st = conn.prepare(
+                "SELECT ip, reason, ts, expires_at FROM bans ORDER BY ts DESC",
+            )?;
+            let mut rows = st.query([])?;
+            while let Some(r) = rows.next()? {
+                let ip: String = r.get(0)?;
+                let rsn: String = r.get(1)?;
+                let exp: String = r.get(3)?;
+                let exp_s = if exp.len() >= 19 { &exp[11..19] } else { "never" };
+                println!("{:<18} {:<20} exp={}", ip, rsn, exp_s);
+            }
         }
         Cmd::Status => show_status(),
     }
@@ -40,14 +110,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn apply_ban(ip: &str, ban: bool) {
     #[cfg(target_os = "linux")]
     {
-        let act = if ban { "deny" } else { "delete" };
         if ban {
             let _ = Command::new("sudo")
                 .args(["ufw", "insert", "1", "deny", "from", ip])
                 .status();
         } else {
             let _ = Command::new("sudo")
-                .args(["ufw", act, "deny", "from", ip])
+                .args(["ufw", "delete", "deny", "from", ip])
                 .status();
         }
     }
@@ -81,10 +150,4 @@ fn show_status() {
     let _ = Command::new("netsh")
         .args(["advfirewall", "show", "allprofiles", "state"])
         .status();
-}
-
-fn record(act: &str, ip: &str, reason: &str) {
-    if let Ok(conn) = open_core_db(&core_db_path()) {
-        log_security_event(&conn, "guard", "IN", act, ip, reason);
-    }
 }

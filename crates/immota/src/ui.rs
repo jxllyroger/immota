@@ -45,16 +45,18 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
     <button onclick="gateAct('update','')">Pull & Reload</button>
     <div id="lists" style="margin-top:0.7rem"></div>
   </div>
-  <div class="card"><b>OVERRIDES & FALLBACK DNS</b><br><br>
-    Domain: <input id="g_ov" placeholder="domain.com" style="width:200px">
+  <div class="card"><b>DNS RESOLVERS & DOMAIN OVERRIDES</b><br><br>
+    Active Upstream: <input id="g_up" style="width:170px">
+    <button onclick="saveCfg('gate','upstream','g_up')">Save & Restart DNS</button><br><br>
+    Fallback DNS: <input id="g_fb" style="width:170px">
+    <button onclick="saveCfg('gate','fallback','g_fb')">Save Fallback</button><br><br>
+    Override Domain: <input id="g_ov" placeholder="domain.com" style="width:200px">
     <button class="ban" onclick="gateOv('block')">Block</button>
-    <button onclick="gateOv('allow')">Allow</button><br><br>
-    Fallback DNS: <input id="g_fb" style="width:160px">
-    <button onclick="saveCfg('gate','fallback','g_fb')">Save DNS</button>
+    <button onclick="gateOv('allow')">Allow</button>
   </div>
 </div>
 <div id="p_wall" class="pane">
-  <div class="card"><b>WALL SETTINGS // INBOUND WAF & AUTO-BAN IPS</b><br><br>
+  <div class="card"><b>WALL SETTINGS // INBOUND WAF & 3-STRIKE AUTO-BAN IPS</b><br><br>
     Backend Target: <input id="w_tgt" style="width:180px">
     <button onclick="saveCfg('wall','target','w_tgt')">Save Target</button><br><br>
     Max Req / Min: <input id="w_rpm" style="width:80px">
@@ -62,17 +64,22 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
   </div>
 </div>
 <div id="p_guard" class="pane">
-  <div class="card"><b>GUARD SETTINGS // HOST FIREWALL</b><br><br>
-    IP Address: <input id="fw_ip" placeholder="192.168.1.99" style="width:200px">
-    <button class="ban" onclick="fw('ban')">Ban Inbound IP</button>
-    <button onclick="fw('unban')">Unban IP</button>
+  <div class="card"><b>GUARD // HOST FIREWALL & ACTIVE BANS</b><br><br>
+    IP: <input id="fw_ip" placeholder="192.168.1.99" style="width:170px">
+    TTL (sec): <input id="fw_ttl" value="3600" style="width:80px">
+    <button class="ban" onclick="fw('ban',document.getElementById('fw_ip').value)">Ban IP</button>
+    <button onclick="fw('prune','')">Prune Expired</button>
+    <div id="bans" style="margin-top:0.8rem"></div>
   </div>
 </div>
 <div id="p_fim" class="pane">
   <div class="card"><b>FILE INTEGRITY MONITOR (IMMOTA-FIM)</b><br><br>
-    <button onclick="fimAct('init')">Baseline Files</button>
-    <button onclick="fimAct('scan')">Run Integrity Scan</button>
-    <pre id="fim_out" style="margin-top:0.7rem">Click Run Integrity Scan to verify system files.</pre>
+    <input id="fim_p" placeholder="/home/user/.ssh/authorized_keys" style="width:320px">
+    <button onclick="fimAdd()">Watch File</button>
+    <button onclick="fimAct('init','')">Re-Baseline All</button>
+    <button onclick="fimAct('scan','')">Run Scan</button>
+    <div id="fims" style="margin-top:0.7rem"></div>
+    <pre id="fim_out" style="margin-top:0.7rem">Ready.</pre>
   </div>
 </div>
 <div id="p_audit" class="pane">
@@ -87,6 +94,7 @@ function tab(id,el){
 async function load(init){
   const r=await(await fetch('/api/state')).json();
   if(init){
+    document.getElementById('g_up').value=r.cfg.g_up;
     document.getElementById('g_fb').value=r.cfg.g_fb;
     document.getElementById('w_tgt').value=r.cfg.w_tgt;
     document.getElementById('w_rpm').value=r.cfg.w_rpm;
@@ -100,6 +108,12 @@ async function load(init){
   ).join('');
   document.getElementById('lists').innerHTML=r.lists.map(l=>
     `<div class="row"><span style="word-break:break-all"><b>[${l.cat}]</b> ${l.url}</span><button class="ban" onclick="rmList(${l.id})">X</button></div>`
+  ).join('');
+  document.getElementById('bans').innerHTML=r.bans.map(b=>
+    `<div class="row"><span><b style="color:#ef4444">[BAN]</b> ${b.ip} — ${b.reason} (exp: ${b.exp})</span><button onclick="fw('unban','${b.ip}')">Unban</button></div>`
+  ).join('')||'<div style="color:#64748b">No active IP bans.</div>';
+  document.getElementById('fims').innerHTML=r.fims.map(f=>
+    `<div class="row"><span>${f}</span><button class="ban" onclick="fimAct('rm','${f}')">X</button></div>`
   ).join('');
   document.getElementById('evs').innerHTML=r.evs.map(e=>
     `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${e.ts}</span></div>`
@@ -121,8 +135,9 @@ async function addList(){
   document.getElementById('ncat').value='';document.getElementById('nurl').value='';load(false);
 }
 async function rmList(id){await fetch('/api/list_rm',{method:'POST',body:String(id)});load(false);}
-async function fw(a){const ip=document.getElementById('fw_ip').value;if(!ip)return;await fetch('/api/fw',{method:'POST',body:a+'\n'+ip});document.getElementById('fw_ip').value='';load(false);}
-async function fimAct(sub){const res=await(await fetch('/api/fim',{method:'POST',body:sub})).text();document.getElementById('fim_out').innerText=res;load(false);}
+async function fw(a,ip){const ttl=document.getElementById('fw_ttl').value||'3600';await fetch('/api/fw',{method:'POST',body:a+'\n'+ip+'\n'+ttl});document.getElementById('fw_ip').value='';load(false);}
+async function fimAdd(){const p=document.getElementById('fim_p').value;if(!p)return;await fimAct('add',p);document.getElementById('fim_p').value='';}
+async function fimAct(sub,arg){const res=await(await fetch('/api/fim',{method:'POST',body:sub+'\n'+arg})).text();document.getElementById('fim_out').innerText=res;load(false);}
 async function gateAct(cmd,arg){await fetch('/api/gate',{method:'POST',body:cmd+'\n'+arg});load(false);}
 async function gateOv(act){const d=document.getElementById('g_ov').value;if(!d)return;await gateAct(act,d);document.getElementById('g_ov').value='';}
 load(true);setInterval(()=>load(false),2500);
@@ -173,9 +188,9 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
     if first.starts_with("POST /api/cfg") {
         let p: Vec<&str> = body.splitn(3, '\n').collect();
         if p.len() == 3 {
-            if let Ok(c) = open_core_db(&core_db_path()) {
-                set_config(&c, p[0].trim(), p[1].trim(), p[2].trim());
-            }
+            let (m, k, v) = (p[0].trim(), p[1].trim(), p[2].trim());
+            if let Ok(c) = open_core_db(&core_db_path()) { set_config(&c, m, k, v); }
+            if m == "gate" && k == "upstream" { service_ctl("restart", "immota-dns"); }
         }
     } else if first.starts_with("POST /api/mod") {
         if let Some((n, v)) = body.split_once('\n') {
@@ -196,13 +211,18 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
             let _ = c.execute("DELETE FROM list_sources WHERE id=?1", [body]);
         }
     } else if first.starts_with("POST /api/fw") {
-        if let Some((a, ip)) = body.split_once('\n') {
-            let _ = Command::new(bin_path("immota-guard")).args([a.trim(), ip.trim()]).status();
-        }
+        let p: Vec<&str> = body.splitn(3, '\n').collect();
+        let mut c = Command::new(bin_path("immota-guard"));
+        c.arg(p[0].trim());
+        if p.len() > 1 && !p[1].trim().is_empty() { c.arg(p[1].trim()); }
+        if p[0].trim() == "ban" && p.len() > 2 { c.args(["--ttl", p[2].trim()]); }
+        let _ = c.status();
     } else if first.starts_with("POST /api/fim") {
-        let out = Command::new(bin_path("immota-fim")).arg(body.trim()).output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-            .unwrap_or_else(|e| e.to_string());
+        let (sub, arg) = body.split_once('\n').unwrap_or((body, ""));
+        let mut c = Command::new(bin_path("immota-fim"));
+        c.arg(sub.trim());
+        if !arg.trim().is_empty() { c.arg(arg.trim()); }
+        let out = c.output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
         return ("text/plain", out);
     } else if first.starts_with("POST /api/gate") {
         if let Some((cmd, arg)) = body.split_once('\n') {
@@ -220,9 +240,14 @@ fn build_state() -> String {
     let mut evs = Vec::new();
     let mut cats = Vec::new();
     let mut lists = Vec::new();
-    let (mut fb, mut tgt, mut rpm) = ("auto".into(), "127.0.0.1:3000".into(), "60".into());
+    let mut bans = Vec::new();
+    let mut fims = Vec::new();
+    let (mut up, mut fb, mut tgt, mut rpm) = (
+        "192.168.68.64:53".into(), "auto".into(), "127.0.0.1:3000".into(), "60".into()
+    );
 
     if let Ok(conn) = open_core_db(&core_db_path()) {
+        up = get_config(&conn, "gate", "upstream", "192.168.68.64:53");
         fb = get_config(&conn, "gate", "fallback", "auto");
         tgt = get_config(&conn, "wall", "target", "127.0.0.1:3000");
         rpm = get_config(&conn, "wall", "rpm", "60");
@@ -234,6 +259,23 @@ fn build_state() -> String {
                 let en: i64 = r.get(2).unwrap_or(0);
                 let desc: String = r.get(3).unwrap_or_default();
                 mods.push(format!(r#"{{"name":"{}","dir":"{}","en":{},"desc":"{}"}}"#, n, d, en != 0, desc));
+            }
+        }
+        if let Ok(mut st) = conn.prepare("SELECT ip, reason, expires_at FROM bans ORDER BY ts DESC") {
+            let mut rows = st.query([]).unwrap();
+            while let Ok(Some(r)) = rows.next() {
+                let ip: String = r.get(0).unwrap_or_default();
+                let rsn: String = r.get(1).unwrap_or_default();
+                let exp: String = r.get(2).unwrap_or_default();
+                let exps = if exp.len() >= 19 { &exp[11..19] } else { "never" };
+                bans.push(format!(r#"{{"ip":"{}","reason":"{}","exp":"{}"}}"#, ip, rsn, exps));
+            }
+        }
+        if let Ok(mut st) = conn.prepare("SELECT path FROM fim_paths ORDER BY path") {
+            let mut rows = st.query([]).unwrap();
+            while let Ok(Some(r)) = rows.next() {
+                let p: String = r.get(0).unwrap_or_default();
+                fims.push(format!(r#""{}""#, p));
             }
         }
         if let Ok(mut st) = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT 12") {
@@ -276,7 +318,7 @@ fn build_state() -> String {
         .unwrap_or_default();
     let esc = raw.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
     format!(
-        r#"{{"cfg":{{"g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"evs":[{}],"socks":"{}"}}"#,
-        fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), evs.join(","), esc
+        r#"{{"cfg":{{"g_up":"{}","g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"bans":[{}],"fims":[{}],"evs":[{}],"socks":"{}"}}"#,
+        up, fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), bans.join(","), fims.join(","), evs.join(","), esc
     )
 }

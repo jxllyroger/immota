@@ -1,8 +1,10 @@
 use clap::{Parser, Subcommand};
-use immota_core::{core_db_path, get_config, log_security_event, open_core_db, set_config};
+use immota_core::{core_db_path, log_security_event, open_core_db};
+use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Parser)]
 #[command(name = "immota-fim", version, about = "Immota File Integrity Monitor")]
@@ -13,10 +15,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Baseline critical system and Immota files
+    /// Baseline default and custom watched files
     Init,
-    /// Verify baseline hashes and alert on any changes
+    /// Verify baseline hashes and alert on changes
     Scan,
+    /// Add a custom file path to watch and baseline it
+    Add { path: String },
+    /// Remove a watched file path
+    Rm { path: String },
 }
 
 fn hash_file(p: &Path) -> Option<String> {
@@ -26,54 +32,98 @@ fn hash_file(p: &Path) -> Option<String> {
     Some(format!("{:x}", h.finalize()))
 }
 
-fn default_targets() -> Vec<String> {
-    let mut v = vec![
-        "/etc/nsswitch.conf".to_string(),
-        "/etc/hosts".to_string(),
-    ];
+fn ensure_table(conn: &Connection) {
+    let _ = conn.execute(
+        "CREATE TABLE IF NOT EXISTS fim_paths (
+            path TEXT PRIMARY KEY,
+            sha256 TEXT NOT NULL
+        )",
+        [],
+    );
+}
+
+fn seed_defaults(conn: &Connection) {
+    let mut v = vec!["/etc/nsswitch.conf".to_string(), "/etc/hosts".to_string()];
     if let Ok(h) = std::env::var("HOME") {
         for b in ["immota", "immota-gate", "immota-wall", "immota-guard", "immota-fim"] {
             v.push(format!("{}/.local/bin/{}", h, b));
         }
     }
-    v
+    for p in v {
+        if let Some(h) = hash_file(Path::new(&p)) {
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO fim_paths (path, sha256) VALUES (?1, ?2)",
+                params![&p, &h],
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let conn = open_core_db(&core_db_path())?;
+    ensure_table(&conn);
 
     match cli.cmd {
         Cmd::Init => {
-            for t in default_targets() {
-                if let Some(h) = hash_file(Path::new(&t)) {
-                    set_config(&conn, "fim", &t, &h);
-                    println!("[OK ] Baselined {}", t);
+            seed_defaults(&conn);
+            let mut st = conn.prepare("SELECT path FROM fim_paths")?;
+            let mut rows = st.query([])?;
+            while let Some(r) = rows.next()? {
+                let p: String = r.get(0)?;
+                if let Some(h) = hash_file(Path::new(&p)) {
+                    conn.execute(
+                        "UPDATE fim_paths SET sha256 = ?1 WHERE path = ?2",
+                        params![&h, &p],
+                    )?;
+                    println!("[OK ] Baselined {}", p);
                 }
             }
         }
+        Cmd::Add { path } => {
+            if let Some(h) = hash_file(Path::new(&path)) {
+                conn.execute(
+                    "INSERT OR REPLACE INTO fim_paths (path, sha256) VALUES (?1, ?2)",
+                    params![&path, &h],
+                )?;
+                println!("[OK ] Added & baselined {}", path);
+            } else {
+                println!("[ERR] Cannot read file: {}", path);
+            }
+        }
+        Cmd::Rm { path } => {
+            conn.execute("DELETE FROM fim_paths WHERE path = ?1", [&path])?;
+            println!("[OK ] Removed {}", path);
+        }
         Cmd::Scan => {
+            let mut st = conn.prepare("SELECT path, sha256 FROM fim_paths ORDER BY path")?;
+            let mut rows = st.query([])?;
             let mut drift = 0;
-            for t in default_targets() {
-                let saved = get_config(&conn, "fim", &t, "");
-                if saved.is_empty() { continue; }
-                match hash_file(Path::new(&t)) {
-                    Some(cur) if cur == saved => println!("[OK ] {}", t),
+            while let Some(r) = rows.next()? {
+                let p: String = r.get(0)?;
+                let saved: String = r.get(1)?;
+                match hash_file(Path::new(&p)) {
+                    Some(cur) if cur == saved => println!("[OK ] {}", p),
                     Some(_) => {
                         drift += 1;
-                        println!("[ALT] MODIFIED: {}", t);
-                        log_security_event(&conn, "fim", "SYS", "ALERT", &t, "file_modified");
+                        println!("[ALT] MODIFIED: {}", p);
+                        log_security_event(&conn, "fim", "SYS", "ALERT", &p, "file_modified");
                     }
                     None => {
                         drift += 1;
-                        println!("[ALT] MISSING: {}", t);
-                        log_security_event(&conn, "fim", "SYS", "ALERT", &t, "file_missing");
+                        println!("[ALT] MISSING: {}", p);
+                        log_security_event(&conn, "fim", "SYS", "ALERT", &p, "file_missing");
                     }
                 }
             }
             if drift == 0 {
                 println!("[SYS] FIM scan clean (0 changes)");
             }
+            let guard = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("immota-guard")))
+                .unwrap_or_else(|| "immota-guard".into());
+            let _ = Command::new(guard).arg("prune").status();
         }
     }
     Ok(())
