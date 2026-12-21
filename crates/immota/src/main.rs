@@ -1,3 +1,4 @@
+mod tray;
 mod fim;
 mod gate;
 mod guard;
@@ -20,6 +21,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Run the zero-dependency system tray indicator
+    Tray,
     /// Run the unified background security daemon
     Daemon {
         #[arg(short, long, default_value = "127.0.0.1:8085")]
@@ -77,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match cli.cmd {
+        Cmd::Tray => tray::run_tray(),
         Cmd::Daemon { bind } => {
             let (tx, rx) = watch::channel(0u64);
             for m in mods {

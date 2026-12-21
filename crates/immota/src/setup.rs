@@ -30,6 +30,12 @@ pub async fn install_all() {
             let _ = os::cmd("loginctl").args(["enable-linger", &std::env::var("USER").unwrap_or_default()]).status();
             let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
             let _ = os::cmd("systemctl").args(["--user", "enable", "--now", "immota.service"]).status();
+            let auto = PathBuf::from(&home).join(".config/autostart");
+            if std::env::var("XDG_CURRENT_DESKTOP").is_ok() || auto.exists() {
+                let _ = std::fs::create_dir_all(&auto);
+                let dt = format!("[Desktop Entry]\nType=Application\nName=Immota Tray\nExec={} tray\nX-GNOME-Autostart-enabled=true\n", exe.display());
+                let _ = std::fs::write(auto.join("immota-tray.desktop"), dt);
+            }
         }
     }
     #[cfg(target_os = "macos")]
@@ -71,7 +77,8 @@ pub fn uninstall_all() {
         let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/systemd/user/immota.service"));
         for old in ["immota-dns.service","immota-wall.service","immota-ui.service","immota-fim.service","immota-fim.timer","immota-update.service","immota-update.timer","immota-gate.service"] { let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/systemd/user").join(old)); }
             let _ = os::cmd("loginctl").args(["enable-linger", &std::env::var("USER").unwrap_or_default()]).status();
-            let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
+            let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/autostart/immota-tray.desktop"));
+        let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
     }
     #[cfg(target_os = "macos")]
     if let Ok(home) = std::env::var("HOME") {
@@ -84,6 +91,7 @@ pub fn uninstall_all() {
         let _ = os::cmd("schtasks").args(["/End", "/TN", r"Immota\immota"]).status();
         let _ = os::cmd("schtasks").args(["/Delete", "/TN", r"Immota\immota", "/F"]).status();
         let _ = os::cmd("schtasks").args(["/Delete", "/TN", "Immota", "/F"]).status();
+        let _ = os::cmd("reg").args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "ImmotaTray", "/f"]).status();
     }
     println!("[SYS] Immota services, DNS, and firewall rules cleanly removed.");
 }
