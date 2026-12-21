@@ -68,3 +68,38 @@ pub fn log_security_event(
         params![ts, module, dir, act, target, reason],
     );
 }
+
+pub fn set_config(conn: &Connection, module: &str, key: &str, val: &str) {
+    let _ = conn.execute(
+        "CREATE TABLE IF NOT EXISTS config (
+            module TEXT NOT NULL,
+            key TEXT NOT NULL,
+            val TEXT NOT NULL,
+            PRIMARY KEY (module, key)
+        )",
+        [],
+    );
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO config (module, key, val) VALUES (?1, ?2, ?3)",
+        params![module, key, val],
+    );
+}
+
+pub fn get_config(conn: &Connection, module: &str, key: &str, def: &str) -> String {
+    let _ = conn.execute(
+        "CREATE TABLE IF NOT EXISTS config (
+            module TEXT NOT NULL,
+            key TEXT NOT NULL,
+            val TEXT NOT NULL,
+            PRIMARY KEY (module, key)
+        )",
+        [],
+    );
+    conn.query_row(
+        "SELECT val FROM config WHERE module = ?1 AND key = ?2",
+        params![module, key],
+
+        |r| r.get(0),
+    )
+    .unwrap_or_else(|_| def.to_string())
+}
