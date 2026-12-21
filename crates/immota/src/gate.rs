@@ -82,6 +82,10 @@ fn check_domain<'a>(host: &str, eng: &'a Engine) -> Option<&'a str> {
         if let Some(cat) = eng.rules.get(slice) {
             return if eng.blocked.contains(cat) { Some(cat.as_str()) } else { None };
         }
+        let wild = format!("*.{}", slice);
+        if let Some(cat) = eng.rules.get(&wild) {
+            return if eng.blocked.contains(cat) { Some(cat.as_str()) } else { None };
+        }
         match slice.find('.') {
             Some(i) => slice = &slice[i + 1..],
             None => return None,
