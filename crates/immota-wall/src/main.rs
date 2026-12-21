@@ -29,7 +29,9 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
         ("union select", "sqli_probe"),
         ("or 1=1", "sqli_probe"),
         ("<script", "xss_probe"),
-        ("/etc/passwd", "lfi_probe"), ("win.ini", "lfi_probe"), ("boot.ini", "lfi_probe"),
+        ("/etc/passwd", "lfi_probe"),
+        ("win.ini", "lfi_probe"),
+        ("boot.ini", "lfi_probe"),
     ];
     for (pat, reason) in rules {
         if low.contains(pat) { return Some(reason); }
@@ -39,12 +41,6 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "windows")]
-    unsafe {
-        #[link(name = "kernel32")]
-        extern "system" { fn AttachConsole(dwProcessId: u32) -> i32; }
-        AttachConsole(0xFFFFFFFF);
-    }
     let cli = Cli::parse();
     let (mut db_tgt, mut db_rpm) = ("127.0.0.1:3000".to_string(), 60u32);
     if let Ok(conn) = open_core_db(&core_db_path()) {
@@ -56,10 +52,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_rpm = cli.rpm.unwrap_or(db_rpm);
     let listener = TcpListener::bind(&cli.bind).await?;
 
-    let rates: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> =
-        Arc::new(Mutex::new(HashMap::new()));
-    let strikes: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let rates: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> = Arc::new(Mutex::new(HashMap::new()));
+    let strikes: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> = Arc::new(Mutex::new(HashMap::new()));
 
     println!("[SYS] immota-wall IPS {} -> {} ({} rpm)", cli.bind, target, max_rpm);
 
@@ -72,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(async move {
             let ip = peer.ip();
             let limited = {
-                let mut g = rmap.lock().unwrap();
+                let mut g = rmap.lock().unwrap_or_else(|e| e.into_inner());
                 if g.len() > 1024 { g.retain(|_, v| v.1.elapsed() <= Duration::from_secs(60)); }
                 let entry = g.entry(ip).or_insert((0, Instant::now()));
                 if entry.1.elapsed() > Duration::from_secs(60) {
@@ -90,11 +84,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
 
-            let mut buf = [0u8; 4096];
-            let Ok(n) = client.read(&mut buf).await else { return };
-            if n == 0 { return; }
+            let mut buf = Vec::with_capacity(8192);
+            let mut tmp = [0u8; 4096];
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+            while buf.len() < 16384 {
+                match tokio::time::timeout_at(deadline, client.read(&mut tmp)).await {
+                    Ok(Ok(0)) | Err(_) => break,
+                    Ok(Ok(n)) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() >= 2048 { break; }
+                    }
+                    Ok(Err(_)) => return,
+                }
+            }
+            if buf.is_empty() { return; }
 
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = String::from_utf8_lossy(&buf);
             if let Some(reason) = inspect_payload(&req) {
                 record_strike(ip, reason, &smap);
                 let resp = format!(
@@ -106,7 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if let Ok(mut up) = TcpStream::connect(&tgt).await {
-                let _ = up.write_all(&buf[..n]).await;
+                let _ = up.write_all(&buf).await;
                 let _ = copy_bidirectional(&mut client, &mut up).await;
             }
         });
@@ -119,13 +124,11 @@ fn record_strike(
     smap: &Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
 ) {
     let ip_s = ip.to_string();
-    println!("[BLOCK] IN {} ({})", ip_s, reason);
-    if let Ok(conn) = open_core_db(&core_db_path()) {
-        log_security_event(&conn, "wall", "IN", "BLOCK", &ip_s, reason);
-    }
+    let rsn_s = reason.to_string();
+    println!("[BLOCK] IN {} ({})", ip_s, rsn_s);
 
     let auto_ban = {
-        let mut g = smap.lock().unwrap();
+        let mut g = smap.lock().unwrap_or_else(|e| e.into_inner());
         let entry = g.entry(ip).or_insert((0, Instant::now()));
         if entry.1.elapsed() > Duration::from_secs(60) {
             *entry = (1, Instant::now());
@@ -136,18 +139,21 @@ fn record_strike(
         }
     };
 
-    if auto_ban && !ip.is_loopback() {
-        let bin = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join(if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" })))
-            .unwrap_or_else(|| (if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" }).into());
-        let mut c = Command::new(bin);
-        c.args(["ban", &ip_s]);
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x08000000);
+    tokio::task::spawn_blocking(move || {
+        if let Ok(conn) = open_core_db(&core_db_path()) {
+            log_security_event(&conn, "wall", "IN", "BLOCK", &ip_s, &rsn_s);
         }
-        let _ = c.status();
-    }
+        if auto_ban && !ip.is_loopback() {
+            let gname = if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" };
+            let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(gname))).unwrap_or_else(|| gname.into());
+            let mut c = Command::new(bin);
+            c.args(["ban", &ip_s]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x08000000);
+            }
+            let _ = c.status();
+        }
+    });
 }

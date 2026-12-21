@@ -32,7 +32,31 @@ fn dump_sockets() {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = silent_cmd("netstat").args(["-ano"]).status();
+        use std::collections::HashMap;
+        let mut pids = HashMap::new();
+        if let Ok(out) = silent_cmd("tasklist").args(["/FO", "CSV", "/NH"]).output() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let parts: Vec<&str> = line.split(',').collect();
+                if parts.len() >= 2 {
+                    let name = parts[0].trim_matches('"').to_string();
+                    let pid = parts[1].trim_matches('"').to_string();
+                    pids.insert(pid, name);
+                }
+            }
+        }
+        if let Ok(out) = silent_cmd("netstat").args(["-ano"]).output() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let trim = line.trim();
+                if trim.starts_with("TCP") || trim.starts_with("UDP") {
+                    if let Some(pid) = trim.split_whitespace().last() {
+                        let proc_name = pids.get(pid).map(|s| s.as_str()).unwrap_or("-");
+                        println!("{:<72} [{}]", trim, proc_name);
+                        continue;
+                    }
+                }
+                println!("{}", line);
+            }
+        }
     }
 }
 

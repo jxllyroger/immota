@@ -85,13 +85,15 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
   <div class="card"><b>AUDIT // LIVE SOCKETS & PROCESSES</b><pre id="socks">Loading...</pre></div>
 </div>
 <script>
+const esc=v=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"X-Immota-UI":"1"},body:b});
 function tab(id,el){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('act'));
   document.querySelectorAll('.pane').forEach(p=>p.classList.remove('act'));
   el.classList.add('act');document.getElementById('p_'+id).classList.add('act');
 }
 async function load(init){
-  const r=await(await fetch('/api/state')).json();
+  const r=await(await post('/api/state')).json();
   if(init){
     document.getElementById('g_up').value=r.cfg.g_up;
     document.getElementById('g_fb').value=r.cfg.g_fb;
@@ -99,45 +101,45 @@ async function load(init){
     document.getElementById('w_rpm').value=r.cfg.w_rpm;
   }
   document.getElementById('mods').innerHTML=r.mods.map(m=>
-    `<div class="row"><span><b class="${m.en?'on':'off'}" style="border:none">[${m.dir}] ${m.name}</b> — ${m.desc}</span>`+
-    `<button onclick="togMod('${m.name}',${m.en?0:1})">${m.en?'Disable':'Enable'}</button></div>`
+    `<div class="row"><span><b class="${m.en?'on':'off'}" style="border:none">[${esc(m.dir)}] ${esc(m.name)}</b> — ${esc(m.desc)}</span>`+
+    `<button onclick="togMod('${esc(m.name)}',${m.en?0:1})">${m.en?'Disable':'Enable'}</button></div>`
   ).join('');
   document.getElementById('cats').innerHTML=r.cats.map(c=>
-    `<span class="badge ${c.blk?'on':'off'}" onclick="togCat('${c.name}')">${c.blk?'[BLK]':'[OK ]'} ${c.name}</span>`
+    `<span class="badge ${c.blk?'on':'off'}" onclick="togCat('${esc(c.name)}')">${c.blk?'[BLK]':'[OK ]'} ${esc(c.name)}</span>`
   ).join('');
   document.getElementById('lists').innerHTML=r.lists.map(l=>
-    `<div class="row"><span style="word-break:break-all"><b>[${l.cat}]</b> ${l.url}</span><button class="ban" onclick="rmList(${l.id})">X</button></div>`
+    `<div class="row"><span style="word-break:break-all"><b>[${esc(l.cat)}]</b> ${esc(l.url)}</span><button class="ban" onclick="rmList(${l.id})">X</button></div>`
   ).join('');
   document.getElementById('bans').innerHTML=r.bans.map(b=>
-    `<div class="row"><span><b style="color:#ef4444">[BAN]</b> ${b.ip} — ${b.reason} (exp: ${b.exp})</span><button onclick="fw('unban','${b.ip}')">Unban</button></div>`
+    `<div class="row"><span><b style="color:#ef4444">[BAN]</b> ${esc(b.ip)} — ${esc(b.reason)} (exp: ${esc(b.exp)})</span><button onclick="fw('unban','${esc(b.ip)}')">Unban</button></div>`
   ).join('')||'<div style="color:#64748b">No active IP bans.</div>';
   document.getElementById('fims').innerHTML=r.fims.map(f=>
-    `<div class="row"><span>${f}</span><button class="ban" onclick="fimAct('rm','${f}')">X</button></div>`
+    `<div class="row"><span>${esc(f)}</span><button class="ban" onclick="fimAct('rm','${esc(f)}')">X</button></div>`
   ).join('');
   document.getElementById('evs').innerHTML=r.evs.map(e=>
-    `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${new Date(e.ts).toLocaleTimeString()}</span></div>`
+    `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${esc(e.dir)} ${esc(e.act)}]</b> [${esc(e.mod)}] ${esc(e.target)} (${esc(e.reason)})</span><span>${new Date(e.ts).toLocaleTimeString()}</span></div>`
   ).join('')||'<div style="color:#64748b">No events yet.</div>';
-  document.getElementById('socks').innerText=r.socks;document.getElementById('fw_stat').innerText=r.fw_stat;document.getElementById('ovs').innerHTML=r.ovs.map(o=>`<div class="row"><span><b style="color:${o.cat==='allow'?'#10b981':'#ef4444'}">[${o.cat.toUpperCase()}]</b> ${o.dom}</span><button class="ban" onclick="gateAct('ov_rm','${o.dom}')">X</button></div>`).join('')||'<div style="color:#64748b">No custom domain exceptions.</div>';
+  document.getElementById('socks').innerText=r.socks;document.getElementById('fw_stat').innerText=r.fw_stat;document.getElementById('ovs').innerHTML=r.ovs.map(o=>`<div class="row"><span><b style="color:${o.cat==='allow'?'#10b981':'#ef4444'}">[${o.cat.toUpperCase()}]</b> ${esc(o.dom)}</span><button class="ban" onclick="gateAct('ov_rm','${esc(o.dom)}')">X</button></div>`).join('')||'<div style="color:#64748b">No custom domain exceptions.</div>';
 }
 async function saveCfg(mod,key,elId){
   const val=document.getElementById(elId).value;
-  await fetch('/api/cfg',{method:'POST',body:mod+'\n'+key+'\n'+val});
+  await post('/api/cfg',{method:'POST',body:mod+'\n'+key+'\n'+val});
   if(mod==='gate'&&key==='fallback')await gateAct('fallback',val);
   alert('Saved '+mod+'.'+key);
 }
-async function togMod(n,v){await fetch('/api/mod',{method:'POST',body:n+'\n'+v});load(false);}
-async function togCat(c){await fetch('/api/cat',{method:'POST',body:c});load(false);}
+async function togMod(n,v){await post('/api/mod',{method:'POST',body:n+'\n'+v});load(false);}
+async function togCat(c){await post('/api/cat',{method:'POST',body:c});load(false);}
 async function addList(){
   const c=document.getElementById('ncat').value,u=document.getElementById('nurl').value;
   if(!c||!u)return;
-  await fetch('/api/list_add',{method:'POST',body:c+'\n'+u});
+  await post('/api/list_add',{method:'POST',body:c+'\n'+u});
   document.getElementById('ncat').value='';document.getElementById('nurl').value='';load(false);
 }
-async function rmList(id){await fetch('/api/list_rm',{method:'POST',body:String(id)});load(false);}
-async function fw(a,ip){const ttl=document.getElementById('fw_ttl').value||'3600';await fetch('/api/fw',{method:'POST',body:a+'\n'+ip+'\n'+ttl});document.getElementById('fw_ip').value='';load(false);}
+async function rmList(id){await post('/api/list_rm',{method:'POST',body:String(id)});load(false);}
+async function fw(a,ip){const ttl=document.getElementById('fw_ttl').value||'3600';await post('/api/fw',{method:'POST',body:a+'\n'+ip+'\n'+ttl});document.getElementById('fw_ip').value='';load(false);}
 async function fimAdd(){const p=document.getElementById('fim_p').value;if(!p)return;await fimAct('add',p);document.getElementById('fim_p').value='';}
-async function fimAct(sub,arg){const res=await(await fetch('/api/fim',{method:'POST',body:sub+'\n'+arg})).text();document.getElementById('fim_out').innerText=res;load(false);}
-async function gateAct(cmd,arg){await fetch('/api/gate',{method:'POST',body:cmd+'\n'+arg});load(false);}
+async function fimAct(sub,arg){const res=await(await post('/api/fim',{method:'POST',body:sub+'\n'+arg})).text();document.getElementById('fim_out').innerText=res;load(false);}
+async function gateAct(cmd,arg){await post('/api/gate',{method:'POST',body:cmd+'\n'+arg});load(false);}
 async function gateOv(act){const d=document.getElementById('g_ov').value;if(!d)return;await gateAct(act,d);document.getElementById('g_ov').value='';}
 load(true);setInterval(()=>load(false),2500);
 </script></body></html>"#;
@@ -174,6 +176,7 @@ pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
             let mut tmp = [0u8; 2048];
             let mut header_end = None;
             let mut content_len = 0usize;
+            let mut csrf_ok = false;
             loop {
                 let Ok(n) = sock.read(&mut tmp).await else { return };
                 if n == 0 { break; }
@@ -187,6 +190,9 @@ pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
                                 if k.eq_ignore_ascii_case("content-length") {
                                     content_len = v.trim().parse().unwrap_or(0);
                                 }
+                                if k.eq_ignore_ascii_case("x-immota-ui") && v.trim() == "1" {
+                                    csrf_ok = true;
+                                }
                             }
                         }
                     }
@@ -199,6 +205,10 @@ pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
             if data.is_empty() { return; }
             let req = String::from_utf8_lossy(&data);
             let first = req.lines().next().unwrap_or("");
+            if first.starts_with("POST ") && !csrf_ok {
+                let _ = sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 4\r\nConnection: close\r\n\r\ncsrf").await;
+                return;
+            }
             let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
             let f_str = first.to_string(); let b_str = body.to_string();
             let Ok((ct, rb)) = tokio::task::spawn_blocking(move || handle(&f_str, &b_str)).await else { return };
@@ -363,7 +373,7 @@ fn build_state() -> String {
     let esc = raw.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
     format!(
         r#"{{"cfg":{{"g_up":"{}","g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"bans":[{}],"fims":[{}],"ovs":[{}],"evs":[{}],"fw_stat":"{}","socks":"{}"}}"#,
-        up, fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), bans.join(","), fims.join(","), ovs.join(","), evs.join(","), fw_esc, esc
+        jesc(&up), jesc(&fb), jesc(&tgt), jesc(&rpm), mods.join(","), cats.join(","), lists.join(","), bans.join(","), fims.join(","), ovs.join(","), evs.join(","), fw_esc, esc
     )
 }
 

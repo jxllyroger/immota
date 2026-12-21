@@ -25,6 +25,8 @@ enum Cmd {
     Unban { ip: String },
     /// Remove expired bans automatically
     Prune,
+    /// Remove all active bans (used during uninstall)
+    Flush,
     /// List active tracked bans
     Ls,
     /// Show active host firewall status
@@ -43,23 +45,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )",
         [],
     )?;
-    let _ = conn.execute(
-        "ALTER TABLE bans ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''",
-        [],
-    );
+    let _ = conn.execute("ALTER TABLE bans ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''", []);
 
     match cli.cmd {
         Cmd::Ban { ip, reason, ttl } => {
             apply_ban(&ip, true);
             let now = Utc::now();
-            let exp = if ttl > 0 {
-                (now + Duration::seconds(ttl)).to_rfc3339()
-            } else {
-                String::new()
-            };
+            let exp = if ttl > 0 { (now + Duration::seconds(ttl)).to_rfc3339() } else { String::new() };
             conn.execute(
-                "INSERT OR REPLACE INTO bans (ip, reason, ts, expires_at)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO bans (ip, reason, ts, expires_at) VALUES (?1, ?2, ?3, ?4)",
                 params![&ip, &reason, &now.to_rfc3339(), &exp],
             )?;
             log_security_event(&conn, "guard", "IN", "BLOCK", &ip, &reason);
@@ -73,14 +67,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Cmd::Prune => {
             let now = Utc::now().to_rfc3339();
-            let mut st = conn.prepare(
-                "SELECT ip FROM bans WHERE expires_at != '' AND expires_at <= ?1",
-            )?;
-            let mut rows = st.query([&now])?;
-            let mut expired = Vec::new();
-            while let Some(r) = rows.next()? {
-                expired.push(r.get::<_, String>(0)?);
-            }
+            let mut st = conn.prepare("SELECT ip FROM bans WHERE expires_at != '' AND expires_at <= ?1")?;
+            let expired: Vec<String> = st.query_map([&now], |r| r.get(0))?.filter_map(Result::ok).collect();
             for ip in expired {
                 apply_ban(&ip, false);
                 conn.execute("DELETE FROM bans WHERE ip = ?1", [&ip])?;
@@ -88,10 +76,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("[OK ] Expired ban removed: {}", ip);
             }
         }
+        Cmd::Flush => {
+            let mut st = conn.prepare("SELECT ip FROM bans")?;
+            let all: Vec<String> = st.query_map([], |r| r.get(0))?.filter_map(Result::ok).collect();
+            for ip in all {
+                apply_ban(&ip, false);
+                conn.execute("DELETE FROM bans WHERE ip = ?1", [&ip])?;
+            }
+            println!("[SYS] Flushed all active Immota bans");
+        }
         Cmd::Ls => {
-            let mut st = conn.prepare(
-                "SELECT ip, reason, ts, expires_at FROM bans ORDER BY ts DESC",
-            )?;
+            let mut st = conn.prepare("SELECT ip, reason, ts, expires_at FROM bans ORDER BY ts DESC")?;
             let mut rows = st.query([])?;
             while let Some(r) = rows.next()? {
                 let ip: String = r.get(0)?;
@@ -114,13 +109,9 @@ fn apply_ban(ip: &str, ban: bool) {
     #[cfg(target_os = "linux")]
     {
         if ban {
-            let _ = silent_cmd("sudo")
-                .args(["ufw", "insert", "1", "deny", "from", ip])
-                .status();
+            let _ = silent_cmd("sudo").args(["-n", "/usr/sbin/ufw", "insert", "1", "deny", "from", ip]).status();
         } else {
-            let _ = silent_cmd("sudo")
-                .args(["ufw", "delete", "deny", "from", ip])
-                .status();
+            let _ = silent_cmd("sudo").args(["-n", "/usr/sbin/ufw", "delete", "deny", "from", ip]).status();
         }
     }
     #[cfg(target_os = "windows")]
@@ -128,18 +119,11 @@ fn apply_ban(ip: &str, ban: bool) {
         let rule = format!("ImmotaBan_{}", ip);
         if ban {
             let _ = silent_cmd("netsh")
-                .args([
-                    "advfirewall", "firewall", "add", "rule",
-                    &format!("name={}", rule), "dir=in",
-                    "action=block", &format!("remoteip={}", ip),
-                ])
+                .args(["advfirewall", "firewall", "add", "rule", &format!("name={}", rule), "dir=in", "action=block", &format!("remoteip={}", ip)])
                 .status();
         } else {
             let _ = silent_cmd("netsh")
-                .args([
-                    "advfirewall", "firewall", "delete", "rule",
-                    &format!("name={}", rule),
-                ])
+                .args(["advfirewall", "firewall", "delete", "rule", &format!("name={}", rule)])
                 .status();
         }
     }
@@ -147,12 +131,10 @@ fn apply_ban(ip: &str, ban: bool) {
 
 fn show_status() {
     #[cfg(target_os = "linux")]
-    let _ = silent_cmd("sudo").args(["ufw", "status"]).status();
+    let _ = silent_cmd("sudo").args(["-n", "/usr/sbin/ufw", "status"]).status();
 
     #[cfg(target_os = "windows")]
-    let _ = silent_cmd("netsh")
-        .args(["advfirewall", "show", "allprofiles", "state"])
-        .status();
+    let _ = silent_cmd("netsh").args(["advfirewall", "show", "allprofiles", "state"]).status();
 }
 
 fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {

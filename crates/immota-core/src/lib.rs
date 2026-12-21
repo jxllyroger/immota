@@ -21,6 +21,7 @@ pub fn open_core_db(path: &Path) -> rusqlite::Result<Connection> {
         let _ = std::fs::create_dir_all(p);
     }
     let conn = Connection::open(path)?;
+    let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;");
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS modules (
             name TEXT PRIMARY KEY,
@@ -120,23 +121,41 @@ pub fn service_ctl(action: &str, svc: &str) {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         let task = format!("Immota\\{}", svc);
+        let run_st = |args: &[&str]| {
+            let _ = std::process::Command::new("schtasks")
+                .args(args)
+                .creation_flags(0x08000000)
+                .status();
+        };
         match action {
             "enable" | "start" => {
-                let _ = std::process::Command::new("schtasks").args(["/Change", "/TN", &task, "/Enable"]).status();
-                let _ = std::process::Command::new("schtasks").args(["/Run", "/TN", &task]).status();
+                run_st(&["/Change", "/TN", &task, "/Enable"]);
+                run_st(&["/Run", "/TN", &task]);
             }
             "restart" => {
-                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                let _ = std::process::Command::new("schtasks").args(["/Run", "/TN", &task]).status();
+                run_st(&["/End", "/TN", &task]);
+                for _ in 0..15 {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    if let Ok(o) = std::process::Command::new("schtasks")
+                        .args(["/Query", "/TN", &task, "/FO", "LIST"])
+                        .creation_flags(0x08000000)
+                        .output()
+                    {
+                        if !String::from_utf8_lossy(&o.stdout).contains("Running") {
+                            break;
+                        }
+                    }
+                }
+                run_st(&["/Run", "/TN", &task]);
             }
             "disable" => {
-                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
-                let _ = std::process::Command::new("schtasks").args(["/Change", "/TN", &task, "/Disable"]).status();
+                run_st(&["/End", "/TN", &task]);
+                run_st(&["/Change", "/TN", &task, "/Disable"]);
             }
             "stop" => {
-                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
+                run_st(&["/End", "/TN", &task]);
             }
             _ => {}
         }

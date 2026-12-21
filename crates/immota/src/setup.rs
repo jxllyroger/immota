@@ -31,6 +31,14 @@ pub fn run_setup() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "windows")]
     setup_windows(&dir)?;
 
+    let mut dns_cmd = Command::new(&gate_bin);
+    dns_cmd.args(["sysdns", "on"]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        dns_cmd.creation_flags(0x08000000);
+    }
+    let _ = dns_cmd.status();
     println!("[SYS] Immota setup complete across all modules.");
     Ok(())
 }
@@ -80,6 +88,12 @@ fn setup_linux(dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(unit_dir.join(name), body)?;
     }
 
+    let autostart = PathBuf::from(&home).join(".config/autostart");
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok() || autostart.exists() {
+        let _ = std::fs::create_dir_all(&autostart);
+        let dt = format!("[Desktop Entry]\nType=Application\nName=Immota Tray\nExec={d}/immota-tray\nX-GNOME-Autostart-enabled=true\n");
+        let _ = std::fs::write(autostart.join("immota-tray.desktop"), dt);
+    }
     let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
     for svc in ["immota-dns.service", "immota-wall.service", "immota-ui.service", "immota-fim.timer", "immota-update.timer"] {
         service_ctl("enable", svc);
