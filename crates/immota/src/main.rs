@@ -1,3 +1,4 @@
+mod ui;
 use clap::{Parser, Subcommand};
 use immota_core::{core_db_path, open_core_db, register_module};
 use std::process::Command;
@@ -16,6 +17,11 @@ enum Cmd {
         #[command(subcommand)]
         action: ModCmd,
     },
+    /// Launch the unified Immota web control plane
+    Ui {
+        #[arg(short, long, default_value = "127.0.0.1:8085")]
+        bind: String,
+    },
     /// View unified IN/OUT security telemetry events
     Events {
         #[arg(short, long, default_value_t = 15)]
@@ -33,7 +39,8 @@ enum ModCmd {
     Disable { name: String },
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let dbp = core_db_path();
     let conn = open_core_db(&dbp)?;
@@ -90,6 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("[SYS] Module [{}] disabled", name);
             }
         },
+        Cmd::Ui { bind } => ui::run_ui(&bind).await?,
         Cmd::Events { limit } => {
             let mut st = conn.prepare(
                 "SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT ?1"
