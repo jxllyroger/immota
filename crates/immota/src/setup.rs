@@ -26,6 +26,8 @@ pub async fn install_all() {
                 exe.display()
             );
             let _ = std::fs::write(dir.join("immota.service"), unit);
+            for old in ["immota-dns.service","immota-wall.service","immota-ui.service","immota-fim.service","immota-fim.timer","immota-update.service","immota-update.timer","immota-gate.service"] { let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/systemd/user").join(old)); }
+            let _ = os::cmd("loginctl").args(["enable-linger", &std::env::var("USER").unwrap_or_default()]).status();
             let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
             let _ = os::cmd("systemctl").args(["--user", "enable", "--now", "immota.service"]).status();
         }
@@ -67,7 +69,9 @@ pub fn uninstall_all() {
     if let Ok(home) = std::env::var("HOME") {
         let _ = os::cmd("systemctl").args(["--user", "disable", "--now", "immota.service"]).status();
         let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/systemd/user/immota.service"));
-        let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
+        for old in ["immota-dns.service","immota-wall.service","immota-ui.service","immota-fim.service","immota-fim.timer","immota-update.service","immota-update.timer","immota-gate.service"] { let _ = std::fs::remove_file(PathBuf::from(&home).join(".config/systemd/user").join(old)); }
+            let _ = os::cmd("loginctl").args(["enable-linger", &std::env::var("USER").unwrap_or_default()]).status();
+            let _ = os::cmd("systemctl").args(["--user", "daemon-reload"]).status();
     }
     #[cfg(target_os = "macos")]
     if let Ok(home) = std::env::var("HOME") {

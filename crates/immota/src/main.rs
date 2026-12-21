@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 #[derive(Parser)]
-#[command(name = "immota", version, about = "Immota Sovereign Security Control Plane")]
+#[command(name = "immota", version, about = "Immota Host Security & Traffic Control Plane")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

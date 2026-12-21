@@ -30,7 +30,7 @@ pre{background:var(--bg);border:1px solid var(--bdr);border-radius:6px;padding:1
 .fgrid{display:grid;grid-template-columns:160px 1fr auto;gap:10px;align-items:center;margin-bottom:10px}
 </style></head><body><div class="wrap">
 <header>
-  <div class="brand">Immota <span>Sovereign Security Control Plane</span></div>
+  <div class="brand">Immota <span>Host Security & Traffic Control Plane</span></div>
   <div style="display:flex;gap:8px;align-items:center">
     <nav>
       <button class="tab act" onclick="go('ov',this)">Overview</button>
@@ -103,7 +103,7 @@ pre{background:var(--bg);border:1px solid var(--bdr);border-radius:6px;padding:1
   </div>
 </div>
 </div><script>
-const esc=v=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+const esc=v=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\x27/g,"&#39;");
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"X-Immota-UI":"1"},body:b});
 function applyTheme(t){document.documentElement.setAttribute("data-theme",t);document.getElementById("thm").innerText=t==="dark"?"Light Mode":"Dark Mode";}
 function togTheme(){const n=document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark";localStorage.setItem("immota_theme",n);applyTheme(n);}
@@ -114,30 +114,22 @@ async function load(init){
   document.getElementById("k_out").innerText=r.kpi.out_blk;document.getElementById("k_in").innerText=r.kpi.in_blk;
   document.getElementById("k_ban").innerText=r.kpi.bans;document.getElementById("k_rul").innerText=r.kpi.rules.toLocaleString();
   if(init){document.getElementById("g_up").value=r.cfg.g_up;document.getElementById("g_fb").value=r.cfg.g_fb;document.getElementById("w_tgt").value=r.cfg.w_tgt;document.getElementById("w_rpm").value=r.cfg.w_rpm;}
-  document.getElementById("evs").innerHTML=r.evs.map(e=>`<div class="row"><span><span class="pill ${e.act==="ALLOW"?"ok":"bad"}">${esc(e.dir)} ${esc(e.act)}</span> <b>${esc(e.mod)}</b> ${esc(e.target)} <span style="color:var(--mut)">(${esc(e.reason)})</span></span><span style="color:var(--mut)">${esc(new Date(e.ts).toLocaleTimeString())}</span></div>`).join("")||"<div style="color:var(--mut)">No events recorded.</div>";
-  const banHtml=r.bans.map(b=>`<div class="row"><span><span class="pill bad">BAN</span> <b>${esc(b.ip)}</b> — ${esc(b.reason)} (exp: ${esc(b.exp)})</span><button onclick="post('/api/ban','unban\n${esc(b.ip)}').then(()=>load(false))">Unban</button></div>`).join("")||"<div style="color:var(--mut)">No active bans.</div>";
+  document.getElementById("evs").innerHTML=r.evs.map(e=>`<div class="row"><span><span class="pill ${e.act==="ALLOW"?"ok":"bad"}">${esc(e.dir)} ${esc(e.act)}</span> <b>${esc(e.mod)}</b> ${esc(e.target)} <span style="color:var(--mut)">(${esc(e.reason)})</span></span><span style="color:var(--mut)">${esc(new Date(e.ts).toLocaleTimeString())}</span></div>`).join("")||`<div style="color:var(--mut)">No events recorded.</div>`;
+  const banHtml=r.bans.map(b=>`<div class="row"><span><span class="pill bad">BAN</span> <b>${esc(b.ip)}</b> — ${esc(b.reason)} (exp: ${esc(b.exp)})</span><button onclick="post(\x27/api/ban\x27,\x27unban\\n${esc(b.ip)}\x27).then(()=>load(false))">Unban</button></div>`).join("")||`<div style="color:var(--mut)">No active bans.</div>`;
   document.getElementById("ov_bans").innerHTML=banHtml;document.getElementById("bans").innerHTML=banHtml;
-  document.getElementById("cats").innerHTML=r.cats.map(c=>`<span class="chip ${c.blk?"on":""}" onclick="post('/api/cat','${esc(c.name)}').then(()=>load(false))">${c.blk?"Blocking":"Allowed"}: ${esc(c.name)}</span>`).join("");
-  document.getElementById("ovs").innerHTML=r.ovs.map(o=>`<div class="row"><span><span class="pill ${o.cat==="allow"?"ok":"bad"}">${esc(o.cat.toUpperCase())}</span> ${esc(o.dom)}</span><button class="bad" onclick="post('/api/ov','rm\n${esc(o.dom)}').then(()=>load(false))">Remove</button></div>`).join("")||"<div style="color:var(--mut)">No custom exceptions.</div>";
-  document.getElementById("lists").innerHTML=r.lists.map(l=>`<div class="row"><span style="word-break:break-all"><b>[${esc(l.cat)}]</b> ${esc(l.url)}</span><button class="bad" onclick="post('/api/lists/rm','${Number(l.id)}').then(()=>load(false))">Remove</button></div>`).join("");
-  document.getElementById("fims").innerHTML=r.fims.map(f=>`<div class="row"><span>${esc(f.path)}</span><button class="bad" onclick="post('/api/fim','rm\n${esc(f.path)}').then(()=>load(false))">Remove</button></div>`).join("");
-  document.getElementById("mods").innerHTML=r.mods.map(m=>`<div class="row"><div><b>${esc(m.id)}</b> <span class="pill">${esc(m.dir)}</span><div style="color:var(--mut);font-size:12px">${esc(m.summary)}</div></div><button class="${m.en?"":"pri"}" onclick="post('/api/module','${esc(m.id)}\n${m.en?0:1}').then(()=>load(false))">${m.en?"Disable":"Enable"}</button></div>`).join("");
+  document.getElementById("cats").innerHTML=r.cats.map(c=>`<span class="chip ${c.blk?"on":""}" onclick="post(\x27/api/cat\x27,\x27${esc(c.name)}\x27).then(()=>load(false))">${c.blk?"Blocking":"Allowed"}: ${esc(c.name)}</span>`).join("");
+  document.getElementById("ovs").innerHTML=r.ovs.map(o=>`<div class="row"><span><span class="pill ${o.cat==="allow"?"ok":"bad"}">${esc(o.cat.toUpperCase())}</span> ${esc(o.dom)}</span><button class="bad" onclick="post(\x27/api/ov\x27,\x27rm\\n${esc(o.dom)}\x27).then(()=>load(false))">Remove</button></div>`).join("")||`<div style="color:var(--mut)">No custom exceptions.</div>`;
+  document.getElementById("lists").innerHTML=r.lists.map(l=>`<div class="row"><span style="word-break:break-all"><b>[${esc(l.cat)}]</b> ${esc(l.url)}</span><button class="bad" onclick="post(\x27/api/lists/rm\x27,\x27${Number(l.id)}\x27).then(()=>load(false))">Remove</button></div>`).join("");
+  document.getElementById("fims").innerHTML=r.fims.map(f=>`<div class="row"><span>${esc(f.path)}</span><button class="bad" onclick="post(\x27/api/fim\x27,\x27rm\\n${esc(f.path)}\x27).then(()=>load(false))">Remove</button></div>`).join("");
+  document.getElementById("mods").innerHTML=r.mods.map(m=>`<div class="row"><div><b>${esc(m.id)}</b> <span class="pill">${esc(m.dir)}</span><div style="color:var(--mut);font-size:12px">${esc(m.summary)}</div></div><button class="${m.en?"":"pri"}" onclick="post(\x27/api/module\x27,\x27${esc(m.id)}\\n${m.en?0:1}\x27).then(()=>load(false))">${m.en?"Disable":"Enable"}</button></div>`).join("");
   document.getElementById("fw_stat").innerText=r.fw_stat||"No firewall output.";document.getElementById("socks").innerText=r.socks||"No socket output.";
 }
-async function saveCfg(m,k,id){await post("/api/cfg",m+"
-"+k+"
-"+document.getElementById(id).value);load(true);}
-async function ov(a){const d=document.getElementById("g_ov").value;if(!d)return;await post("/api/ov",a+"
-"+d);document.getElementById("g_ov").value="";load(false);}
-async function addList(){const c=document.getElementById("ncat").value,u=document.getElementById("nurl").value;if(!c||!u)return;await post("/api/lists/add",c+"
-"+u);document.getElementById("ncat").value="";document.getElementById("nurl").value="";load(false);}
+async function saveCfg(m,k,id){await post("/api/cfg",[m,k,document.getElementById(id).value].join(String.fromCharCode(10)));load(true);}
+async function ov(a){const d=document.getElementById("g_ov").value;if(!d)return;await post("/api/ov",[a,d].join(String.fromCharCode(10)));document.getElementById("g_ov").value="";load(false);}
+async function addList(){const c=document.getElementById("ncat").value,u=document.getElementById("nurl").value;if(!c||!u)return;await post("/api/lists/add",[c,u].join(String.fromCharCode(10)));document.getElementById("ncat").value="";document.getElementById("nurl").value="";load(false);}
 async function updLists(){const r=await(await post("/api/lists/update","")).text();alert(r);load(false);}
-async function banIp(){const ip=document.getElementById("fw_ip").value,ttl=document.getElementById("fw_ttl").value||"3600";if(!ip)return;await post("/api/ban","ban
-"+ip+"
-"+ttl);document.getElementById("fw_ip").value="";load(false);}
-async function fimAdd(){const p=document.getElementById("fim_p").value;if(!p)return;await post("/api/fim","add
-"+p);document.getElementById("fim_p").value="";load(false);}
-async function fimScan(){document.getElementById("fim_msg").innerText=await(await post("/api/fim","scan
-")).text();load(false);}
+async function banIp(){const ip=document.getElementById("fw_ip").value,ttl=document.getElementById("fw_ttl").value||"3600";if(!ip)return;await post("/api/ban",["ban",ip,ttl].join(String.fromCharCode(10)));document.getElementById("fw_ip").value="";load(false);}
+async function fimAdd(){const p=document.getElementById("fim_p").value;if(!p)return;await post("/api/fim",["add",p].join(String.fromCharCode(10)));document.getElementById("fim_p").value="";load(false);}
+async function fimScan(){document.getElementById("fim_msg").innerText=await(await post("/api/fim",["scan",""].join(String.fromCharCode(10)))).text();load(false);}
 load(true);setInterval(()=>load(false),3000);
 </script></body></html>"#;
