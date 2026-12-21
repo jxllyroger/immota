@@ -103,3 +103,32 @@ pub fn get_config(conn: &Connection, module: &str, key: &str, def: &str) -> Stri
     )
     .unwrap_or_else(|_| def.to_string())
 }
+
+pub fn service_ctl(action: &str, svc: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let mut args = vec!["--user", action];
+        if action == "enable" || action == "disable" {
+            args.push("--now");
+        }
+        args.push(svc);
+        let _ = std::process::Command::new("systemctl").args(&args).status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let task = format!("Immota\\{}", svc);
+        match action {
+            "enable" | "start" | "restart" => {
+                let _ = std::process::Command::new("schtasks")
+                    .args(["/Run", "/TN", &task])
+                    .status();
+            }
+            "disable" | "stop" => {
+                let _ = std::process::Command::new("schtasks")
+                    .args(["/End", "/TN", &task])
+                    .status();
+            }
+            _ => {}
+        }
+    }
+}

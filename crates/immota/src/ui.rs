@@ -1,4 +1,4 @@
-use immota_core::{core_db_path, get_config, open_core_db, set_config};
+use immota_core::{core_db_path, get_config, open_core_db, service_ctl, set_config};
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::process::Command;

@@ -1,6 +1,7 @@
+mod setup;
 mod ui;
 use clap::{Parser, Subcommand};
-use immota_core::{core_db_path, open_core_db, register_module};
+use immota_core::{core_db_path, open_core_db, register_module, service_ctl};
 use std::process::Command;
 
 #[derive(Parser)]
@@ -17,6 +18,8 @@ enum Cmd {
         #[command(subcommand)]
         action: ModCmd,
     },
+    /// Configure services, timers/tasks, and initial baselines
+    Setup,
     /// Launch the unified Immota web control plane
     Ui {
         #[arg(short, long, default_value = "127.0.0.1:8085")]
@@ -88,19 +91,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             ModCmd::Enable { name } => {
                 conn.execute("UPDATE modules SET enabled = 1 WHERE name = ?1", [&name])?;
-                let _ = Command::new("systemctl")
-                    .args(["--user", "enable", "--now", &format!("immota-{}", name)])
-                    .status();
+                let svc = if name == "gate" { "immota-dns".into() } else { format!("immota-{}", name) };
+                service_ctl("enable", &svc);
                 println!("[SYS] Module [{}] enabled", name);
             }
             ModCmd::Disable { name } => {
                 conn.execute("UPDATE modules SET enabled = 0 WHERE name = ?1", [&name])?;
-                let _ = Command::new("systemctl")
-                    .args(["--user", "disable", "--now", &format!("immota-{}", name)])
-                    .status();
+                let svc = if name == "gate" { "immota-dns".into() } else { format!("immota-{}", name) };
+                service_ctl("disable", &svc);
                 println!("[SYS] Module [{}] disabled", name);
             }
         },
+        Cmd::Setup => setup::run_setup()?,
         Cmd::Ui { bind } => ui::run_ui(&bind).await?,
         Cmd::Events { limit } => {
             let mut st = conn.prepare(

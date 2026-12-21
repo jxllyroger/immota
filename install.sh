@@ -10,5 +10,6 @@ for b in immota immota-gate immota-tray immota-wall immota-guard immota-audit im
   chmod +x "$DEST/$b"
 done
 
-sudo setcap 'cap_net_bind_service=+ep' "$DEST/immota-gate"
-echo "[SYS] Installed Immota $TAG to $DEST"
+sudo setcap 'cap_net_bind_service=+ep' "$DEST/immota-gate" || true
+"$DEST/immota" setup
+echo "[SYS] Installed and configured Immota $TAG"
