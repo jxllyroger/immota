@@ -3,7 +3,6 @@ mod setup;
 mod ui;
 use clap::{Parser, Subcommand};
 use immota_core::{core_db_path, open_core_db, register_module, service_ctl};
-use std::process::Command;
 
 #[derive(Parser)]
 #[command(name = "immota", version, about = "Immota Sovereign Security Core")]
@@ -98,14 +97,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             ModCmd::Enable { name } => {
                 conn.execute("UPDATE modules SET enabled = 1 WHERE name = ?1", [&name])?;
-                let svc = if name == "gate" { "immota-dns".into() } else { format!("immota-{}", name) };
-                service_ctl("enable", &svc);
+                let svc = match name.as_str() {
+                    "gate" => Some("immota-dns"),
+                    "wall" => Some("immota-wall"),
+                    "fim" => Some(if cfg!(windows) { "immota-fim" } else { "immota-fim.timer" }),
+                    _ => None,
+                };
+                if let Some(u) = svc { service_ctl("enable", u); }
                 println!("[SYS] Module [{}] enabled", name);
             }
             ModCmd::Disable { name } => {
                 conn.execute("UPDATE modules SET enabled = 0 WHERE name = ?1", [&name])?;
-                let svc = if name == "gate" { "immota-dns".into() } else { format!("immota-{}", name) };
-                service_ctl("disable", &svc);
+                let svc = match name.as_str() {
+                    "gate" => Some("immota-dns"),
+                    "wall" => Some("immota-wall"),
+                    "fim" => Some(if cfg!(windows) { "immota-fim" } else { "immota-fim.timer" }),
+                    _ => None,
+                };
+                if let Some(u) = svc { service_ctl("disable", u); }
                 println!("[SYS] Module [{}] disabled", name);
             }
         },

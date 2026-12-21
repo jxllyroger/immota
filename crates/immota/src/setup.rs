@@ -45,7 +45,7 @@ fn setup_linux(dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let units = [
         ("immota-dns.service", format!(
             "[Unit]\nDescription=Immota Outbound DNS Sinkhole\nAfter=network.target\n\n\
-             [Service]\nType=simple\nExecStart={d}/immota-gate dns --bind 127.0.0.1:53\n\
+             [Service]\nType=simple\nExecStart={d}/immota-gate dns --bind 127.0.0.1:53\nExecReload=/bin/kill -HUP $MAINPID\n\
              Restart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n"
         )),
         ("immota-wall.service", format!(

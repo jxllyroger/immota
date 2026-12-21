@@ -1,5 +1,4 @@
 use clap::Parser;
-use std::process::Command;
 
 #[derive(Parser)]
 #[command(name = "immota-audit", version, about = "Immota Socket Auditor")]
@@ -38,7 +37,7 @@ fn dump_sockets() {
 }
 
 fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
-    let mut c = std::process::Command::new(prog);
+    let c = std::process::Command::new(prog);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

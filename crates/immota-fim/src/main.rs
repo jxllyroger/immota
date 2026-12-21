@@ -134,11 +134,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if drift == 0 {
                 println!("[SYS] FIM scan clean (0 changes)");
             }
+            let gname = if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" };
             let guard = std::env::current_exe()
                 .ok()
-                .and_then(|p| p.parent().map(|d| d.join("immota-guard")))
-                .unwrap_or_else(|| "immota-guard".into());
-            let _ = Command::new(guard).arg("prune").status();
+                .and_then(|p| p.parent().map(|d| d.join(gname)))
+                .unwrap_or_else(|| gname.into());
+            let mut cmd = Command::new(guard);
+            cmd.arg("prune");
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let _ = cmd.status();
         }
     }
     Ok(())

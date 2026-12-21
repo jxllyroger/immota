@@ -2,7 +2,6 @@ use chrono::{Duration, Utc};
 use clap::{Parser, Subcommand};
 use immota_core::{core_db_path, log_security_event, open_core_db};
 use rusqlite::params;
-use std::process::Command;
 
 #[derive(Parser)]
 #[command(name = "immota-guard", version, about = "Immota Host Firewall")]
@@ -108,6 +107,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn apply_ban(ip: &str, ban: bool) {
+    if ip.parse::<std::net::IpAddr>().is_err() {
+        eprintln!("[ERR] Invalid IP address: {}", ip);
+        return;
+    }
     #[cfg(target_os = "linux")]
     {
         if ban {
@@ -153,7 +156,7 @@ fn show_status() {
 }
 
 fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
-    let mut c = std::process::Command::new(prog);
+    let c = std::process::Command::new(prog);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

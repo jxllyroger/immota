@@ -1,7 +1,6 @@
 use immota_core::{core_db_path, get_config, open_core_db, service_ctl, set_config};
 use rusqlite::Connection;
 use std::path::PathBuf;
-use std::process::Command;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -171,13 +170,38 @@ pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let (mut sock, _) = listener.accept().await?;
         tokio::spawn(async move {
-            let mut buf = [0u8; 4096];
-            let Ok(n) = sock.read(&mut buf).await else { return };
-            if n == 0 { return; }
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let mut data = Vec::with_capacity(4096);
+            let mut tmp = [0u8; 2048];
+            let mut header_end = None;
+            let mut content_len = 0usize;
+            loop {
+                let Ok(n) = sock.read(&mut tmp).await else { return };
+                if n == 0 { break; }
+                data.extend_from_slice(&tmp[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let hdrs = String::from_utf8_lossy(&data[..pos]);
+                        for line in hdrs.lines() {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.eq_ignore_ascii_case("content-length") {
+                                    content_len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(hend) = header_end {
+                    if data.len() >= hend + content_len { break; }
+                }
+                if data.len() > 65536 { break; }
+            }
+            if data.is_empty() { return; }
+            let req = String::from_utf8_lossy(&data);
             let first = req.lines().next().unwrap_or("");
             let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-            let (ct, rb) = handle(first, body);
+            let f_str = first.to_string(); let b_str = body.to_string();
+            let Ok((ct, rb)) = tokio::task::spawn_blocking(move || handle(&f_str, &b_str)).await else { return };
             let res = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 ct, rb.len(), rb
@@ -240,7 +264,7 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
                 let mut c = silent_cmd(bin_path("immota-gate"));
                 c.arg(cmd.trim());
                 if !arg.trim().is_empty() { c.arg(arg.trim()); }
-                let _ = c.status();
+                if cmd.trim() == "update" { let _ = c.spawn(); } else { let _ = c.status(); }
             }
         }
     }
@@ -255,11 +279,11 @@ fn build_state() -> String {
     let mut bans = Vec::new();
     let mut fims = Vec::new(); let mut ovs = Vec::new();
     let (mut up, mut fb, mut tgt, mut rpm) = (
-        "192.168.68.64:53".into(), "auto".into(), "127.0.0.1:3000".into(), "60".into()
+        "1.1.1.1:53".into(), "auto".into(), "127.0.0.1:3000".into(), "60".into()
     );
 
     if let Ok(conn) = open_core_db(&core_db_path()) {
-        up = get_config(&conn, "gate", "upstream", "192.168.68.64:53");
+        up = get_config(&conn, "gate", "upstream", "1.1.1.1:53");
         fb = get_config(&conn, "gate", "fallback", "auto");
         tgt = get_config(&conn, "wall", "target", "127.0.0.1:3000");
         rpm = get_config(&conn, "wall", "rpm", "60");
@@ -270,7 +294,7 @@ fn build_state() -> String {
                 let d: String = r.get(1).unwrap_or_default();
                 let en: i64 = r.get(2).unwrap_or(0);
                 let desc: String = r.get(3).unwrap_or_default();
-                mods.push(format!(r#"{{"name":"{}","dir":"{}","en":{},"desc":"{}"}}"#, n, d, en != 0, desc));
+                mods.push(format!(r#"{{"name":"{}","dir":"{}","en":{},"desc":"{}"}}"#, jesc(&n), jesc(&d), en != 0, jesc(&desc)));
             }
         }
         if let Ok(mut st) = conn.prepare("SELECT ip, reason, expires_at FROM bans ORDER BY ts DESC") {
@@ -280,7 +304,7 @@ fn build_state() -> String {
                 let rsn: String = r.get(1).unwrap_or_default();
                 let exp: String = r.get(2).unwrap_or_default();
                 let exps = if exp.len() >= 19 { &exp[11..19] } else { "never" };
-                bans.push(format!(r#"{{"ip":"{}","reason":"{}","exp":"{}"}}"#, ip, rsn, exps));
+                bans.push(format!(r#"{{"ip":"{}","reason":"{}","exp":"{}"}}"#, jesc(&ip), jesc(&rsn), jesc(exps)));
             }
         }
         if let Ok(mut st) = conn.prepare("SELECT path FROM fim_paths ORDER BY path") {
@@ -300,7 +324,7 @@ fn build_state() -> String {
                 let t: String = r.get(4).unwrap_or_default();
                 let rsn: String = r.get(5).unwrap_or_default();
                 let sts = &ts;
-                evs.push(format!(r#"{{"ts":"{}","mod":"{}","dir":"{}","act":"{}","target":"{}","reason":"{}"}}"#, sts, m, d, a, t, rsn));
+                evs.push(format!(r#"{{"ts":"{}","mod":"{}","dir":"{}","act":"{}","target":"{}","reason":"{}"}}"#, jesc(sts), jesc(&m), jesc(&d), jesc(&a), jesc(&t), jesc(&rsn)));
             }
         }
     }
@@ -344,7 +368,7 @@ fn build_state() -> String {
 }
 
 fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
-    let mut c = std::process::Command::new(prog);
+    let c = std::process::Command::new(prog);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

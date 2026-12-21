@@ -39,6 +39,12 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        #[link(name = "kernel32")]
+        extern "system" { fn AttachConsole(dwProcessId: u32) -> i32; }
+        AttachConsole(0xFFFFFFFF);
+    }
     let cli = Cli::parse();
     let (mut db_tgt, mut db_rpm) = ("127.0.0.1:3000".to_string(), 60u32);
     if let Ok(conn) = open_core_db(&core_db_path()) {
@@ -67,6 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ip = peer.ip();
             let limited = {
                 let mut g = rmap.lock().unwrap();
+                if g.len() > 1024 { g.retain(|_, v| v.1.elapsed() <= Duration::from_secs(60)); }
                 let entry = g.entry(ip).or_insert((0, Instant::now()));
                 if entry.1.elapsed() > Duration::from_secs(60) {
                     *entry = (1, Instant::now());
@@ -132,8 +139,8 @@ fn record_strike(
     if auto_ban && !ip.is_loopback() {
         let bin = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("immota-guard")))
-            .unwrap_or_else(|| "immota-guard".into());
+            .and_then(|p| p.parent().map(|d| d.join(if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" })))
+            .unwrap_or_else(|| (if cfg!(windows) { "immota-guard.exe" } else { "immota-guard" }).into());
         let mut c = Command::new(bin);
         c.args(["ban", &ip_s]);
         #[cfg(target_os = "windows")]
