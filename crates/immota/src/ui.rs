@@ -167,7 +167,18 @@ fn state_json(full: bool) -> String {
     let mut evs = Vec::new();
     if let Ok(mut st) = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT 25") {
         if let Ok(rows) = st.query_map([], |r| Ok(json!({
-            "ts": r.get::<_,String>(0)?, "mod": r.get::<_,String>(1)?, "dir": r.get::<_,String>(2)?,
+            "ts": ({
+                let raw = r.get::<_, String>(0)?;
+                let tz_cfg = db::get_config(&conn, "ui", "tz", "auto");
+                chrono::DateTime::parse_from_rfc3339(&raw).map(|dt| {
+                    if let Ok(hrs) = tz_cfg.trim().parse::<i32>() {
+                        if let Some(off) = chrono::FixedOffset::east_opt(hrs.clamp(-12, 14) * 3600) {
+                            return dt.with_timezone(&off).format("%I:%M:%S %p").to_string();
+                        }
+                    }
+                    dt.with_timezone(&chrono::Local).format("%I:%M:%S %p").to_string()
+                }).unwrap_or(raw)
+            }), "mod": r.get::<_,String>(1)?, "dir": r.get::<_,String>(2)?,
             "act": r.get::<_,String>(3)?, "target": r.get::<_,String>(4)?, "reason": r.get::<_,String>(5)?
         }))) { evs.extend(rows.flatten()); }
     }
@@ -179,6 +190,7 @@ fn state_json(full: bool) -> String {
             "g_fb": db::get_config(&conn, "gate", "fallback", "auto"),
             "w_tgt": db::get_config(&conn, "wall", "target", "127.0.0.1:3000"),
             "w_rpm": db::get_config(&conn, "wall", "rpm", "60"),
+            "tz": db::get_config(&conn, "ui", "tz", "auto"),
         },
         "mods": mods, "cats": cats, "lists": lists, "ovs": ovs, "bans": bans, "fims": fims, "evs": evs,
         "fw_stat": if full { os::firewall_status() } else { String::new() }, "socks": if full { os::active_sockets() } else { String::new() }

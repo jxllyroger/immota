@@ -1,3 +1,26 @@
+
+async fn run_sinkhole_http() {
+    let Ok(listener) = TcpListener::bind("127.0.0.1:80").await else { return };
+    loop {
+        let Ok((mut s, _)) = listener.accept().await else { continue };
+        tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let host = req.lines()
+                .find(|l| l.to_ascii_lowercase().starts_with("host:"))
+                .and_then(|l| l.split_once(':'))
+                .map(|(_, v)| v.trim().split(':').next().unwrap_or("").to_string())
+                .unwrap_or_else(|| "blocked domain".into());
+            let body = format!(
+                "<!doctype html><html><head><meta charset=utf-8><title>Blocked by Immota</title>                 <style>body{{font:15px/1.5 -apple-system,sans-serif;background:#111214;color:#ececed;display:grid;place-items:center;height:100vh;margin:0}}                 .box{{background:#181a1d;border:1px solid #2a2d32;border-radius:10px;padding:28px 32px;max-width:440px}}                 h2{{margin:0 0 8px;color:#ef4444;font-size:18px}}p{{margin:0 0 16px;color:#9ca3af}}                 code{{background:#23262b;padding:2px 6px;border-radius:4px;color:#ececed}}                 a{{color:#3b82f6;text-decoration:none;font-size:13px}}</style></head>                 <body><div class=box><h2>Blocked by Immota</h2>                 <p>Connection to <code>{}</code> was blocked by Immota DNS sinkhole.</p>                 <a href=\"http://127.0.0.1:8085\">Open Immota Dashboard &rarr;</a></div></body></html>",
+                host
+            );
+            let resp = format!("HTTP/1.1 403 Forbidden\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            let _ = s.write_all(resp.as_bytes()).await;
+        });
+    }
+}
 use async_trait::async_trait;
 use immota_core::{db, ModuleMeta, SecurityModule};
 use rusqlite::{params, Connection};
@@ -139,10 +162,10 @@ fn build_sinkhole(req: &[u8], qtype: u16, qend: usize) -> Vec<u8> {
     out.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
     out.extend_from_slice(&req[12..qend]);
     if qtype == 1 {
-        out.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 0, 0, 0, 0]);
+        out.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 127, 0, 0, 1]);
     } else if qtype == 28 {
         out.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x1c, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x10]);
-        out.extend_from_slice(&[0u8; 16]);
+        out.extend_from_slice(&[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]);
     }
     out
 }
@@ -226,7 +249,13 @@ async fn run_proxy(engine: Arc<RwLock<Engine>>) {
                 };
                 if let Some(cat) = blocked {
                     log_block(&host, &cat);
-                    let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+                    let dom = host.split(':').next().unwrap_or(&host);
+                    let body = format!(
+                        "<!doctype html><html><head><meta charset=utf-8><title>Blocked by Immota</title>                         <style>body{{font:15px/1.5 -apple-system,sans-serif;background:#111214;color:#ececed;display:grid;place-items:center;height:100vh;margin:0}}                         .box{{background:#181a1d;border:1px solid #2a2d32;border-radius:10px;padding:28px 32px;max-width:440px}}                         h2{{margin:0 0 8px;color:#ef4444;font-size:18px}}p{{margin:0 0 16px;color:#9ca3af}}                         code{{background:#23262b;padding:2px 6px;border-radius:4px;color:#ececed}}                         a{{color:#3b82f6;text-decoration:none;font-size:13px}}</style></head>                         <body><div class=box><h2>Blocked by Immota</h2>                         <p>Outbound connection to <code>{}</code> was blocked by rule category <code>{}</code>.</p>                         <a href=\"http://127.0.0.1:8085\">Open Immota Dashboard &rarr;</a></div></body></html>",
+                        dom, cat
+                    );
+                    let resp = format!("HTTP/1.1 403 Forbidden\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                    let _ = client.write_all(resp.as_bytes()).await;
                     return;
                 }
             }
@@ -257,6 +286,6 @@ impl SecurityModule for GateModule {
                 }
             }
         });
-        tokio::join!(run_dns(Arc::clone(&engine)), run_proxy(engine));
+        tokio::join!(run_dns(Arc::clone(&engine)), run_proxy(engine), run_sinkhole_http());
     }
 }

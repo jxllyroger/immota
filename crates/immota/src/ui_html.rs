@@ -100,6 +100,7 @@ pre{background:var(--bg);border:1px solid var(--bdr);border-radius:6px;padding:1
     <div class="fgrid"><span>Fallback DNS</span><input id="g_fb"><button onclick="saveCfg('gate','fallback','g_fb')">Save</button></div>
     <div class="fgrid"><span>WAF Target</span><input id="w_tgt"><button onclick="saveCfg('wall','target','w_tgt')">Save</button></div>
     <div class="fgrid"><span>WAF Max RPM</span><input id="w_rpm"><button onclick="saveCfg('wall','rpm','w_rpm')">Save</button></div>
+    <div class="fgrid"><span>Timezone (auto / -6)</span><input id="u_tz" placeholder="auto or UTC offset e.g. -6"><button onclick="saveCfg('ui','tz','u_tz')">Save</button></div>
   </div>
 </div>
 </div><script>
@@ -113,8 +114,8 @@ async function load(init){
   const activePane=document.querySelector(".pane.act")?.id||"";const full=init||activePane==="p_fw"||activePane==="p_sys";const r=await(await fetch(full?"/api/state?full=1":"/api/state")).json();
   document.getElementById("k_out").innerText=r.kpi.out_blk;document.getElementById("k_in").innerText=r.kpi.in_blk;
   document.getElementById("k_ban").innerText=r.kpi.bans;document.getElementById("k_rul").innerText=r.kpi.rules.toLocaleString();
-  if(init){document.getElementById("g_up").value=r.cfg.g_up;document.getElementById("g_fb").value=r.cfg.g_fb;document.getElementById("w_tgt").value=r.cfg.w_tgt;document.getElementById("w_rpm").value=r.cfg.w_rpm;}
-  document.getElementById("evs").innerHTML=r.evs.map(e=>`<div class="row"><span><span class="pill ${e.act==="ALLOW"?"ok":"bad"}">${esc(e.dir)} ${esc(e.act)}</span> <b>${esc(e.mod)}</b> ${esc(e.target)} <span style="color:var(--mut)">(${esc(e.reason)})</span></span><span style="color:var(--mut)">${esc(new Date(e.ts).toLocaleTimeString())}</span></div>`).join("")||`<div style="color:var(--mut)">No events recorded.</div>`;
+  if(init){document.getElementById("g_up").value=r.cfg.g_up;document.getElementById("g_fb").value=r.cfg.g_fb;document.getElementById("w_tgt").value=r.cfg.w_tgt;document.getElementById("w_rpm").value=r.cfg.w_rpm;document.getElementById("u_tz").value=r.cfg.tz||"auto";}
+  document.getElementById("evs").innerHTML=r.evs.map(e=>`<div class="row"><span><span class="pill ${e.act==="ALLOW"?"ok":"bad"}">${esc(e.dir)} ${esc(e.act)}</span> <b>${esc(e.mod)}</b> ${esc(e.target)} <span style="color:var(--mut)">(${esc(e.reason)})</span></span><span style="color:var(--mut)">${esc(e.ts)}</span></div>`).join("")||`<div style="color:var(--mut)">No events recorded.</div>`;
   const banHtml=r.bans.map(b=>`<div class="row"><span><span class="pill bad">BAN</span> <b>${esc(b.ip)}</b> — ${esc(b.reason)} (exp: ${esc(b.exp)})</span><button onclick="post(\x27/api/ban\x27,\x27unban\\n${esc(b.ip)}\x27).then(()=>load(false))">Unban</button></div>`).join("")||`<div style="color:var(--mut)">No active bans.</div>`;
   document.getElementById("ov_bans").innerHTML=banHtml;document.getElementById("bans").innerHTML=banHtml;
   document.getElementById("cats").innerHTML=r.cats.map(c=>`<span class="chip ${c.blk?"on":""}" onclick="post(\x27/api/cat\x27,\x27${esc(c.name)}\x27).then(()=>load(false))">${c.blk?"Blocking":"Allowed"}: ${esc(c.name)}</span>`).join("");
