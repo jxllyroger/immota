@@ -2,21 +2,19 @@ use clap::Parser;
 use immota_core::{core_db_path, get_config, log_security_event, open_core_db};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Parser)]
-#[command(name = "immota-wall", version, about = "Immota Inbound WAF")]
+#[command(name = "immota-wall", version, about = "Immota Inbound WAF & IPS")]
 struct Cli {
-    /// Public/LAN listen address
     #[arg(short, long, default_value = "0.0.0.0:8088")]
     bind: String,
-    /// Protected internal backend service (overrides SQLite config)
     #[arg(short, long)]
     target: Option<String>,
-    /// Max requests per minute per IP (overrides SQLite config)
     #[arg(short, long)]
     rpm: Option<u32>,
 }
@@ -49,17 +47,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let target = cli.target.unwrap_or(db_tgt);
     let max_rpm = cli.rpm.unwrap_or(db_rpm);
-
     let listener = TcpListener::bind(&cli.bind).await?;
+
     let rates: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    let strikes: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
-    println!("[SYS] immota-wall {} -> {} ({} rpm)", cli.bind, target, max_rpm);
+    println!("[SYS] immota-wall IPS {} -> {} ({} rpm)", cli.bind, target, max_rpm);
 
     loop {
         let (mut client, peer) = listener.accept().await?;
         let tgt = target.clone();
         let rmap = Arc::clone(&rates);
+        let smap = Arc::clone(&strikes);
 
         tokio::spawn(async move {
             let ip = peer.ip();
@@ -76,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             if limited {
-                record("BLOCK", &ip.to_string(), "rate_limit");
+                record_strike(ip, "rate_limit", &smap);
                 let _ = client.write_all(b"HTTP/1.1 429 Too Many Requests\r\n\r\n").await;
                 return;
             }
@@ -87,7 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let req = String::from_utf8_lossy(&buf[..n]);
             if let Some(reason) = inspect_payload(&req) {
-                record("BLOCK", &ip.to_string(), reason);
+                record_strike(ip, reason, &smap);
                 let resp = format!(
                     "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\n\r\n[IMMOTA-WALL] Blocked: {}",
                     23 + reason.len(), reason
@@ -104,9 +105,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn record(act: &str, src: &str, reason: &str) {
-    println!("[{}] IN {} ({})", act, src, reason);
+fn record_strike(
+    ip: IpAddr,
+    reason: &str,
+    smap: &Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+) {
+    let ip_s = ip.to_string();
+    println!("[BLOCK] IN {} ({})", ip_s, reason);
     if let Ok(conn) = open_core_db(&core_db_path()) {
-        log_security_event(&conn, "wall", "IN", act, src, reason);
+        log_security_event(&conn, "wall", "IN", "BLOCK", &ip_s, reason);
+    }
+
+    let auto_ban = {
+        let mut g = smap.lock().unwrap();
+        let entry = g.entry(ip).or_insert((0, Instant::now()));
+        if entry.1.elapsed() > Duration::from_secs(60) {
+            *entry = (1, Instant::now());
+            false
+        } else {
+            entry.0 += 1;
+            entry.0 == 3
+        }
+    };
+
+    if auto_ban && !ip.is_loopback() {
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("immota-guard")))
+            .unwrap_or_else(|| "immota-guard".into());
+        let _ = Command::new(bin).args(["ban", &ip_s]).status();
     }
 }

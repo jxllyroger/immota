@@ -1,13 +1,15 @@
 use immota_core::{core_db_path, get_config, open_core_db, set_config};
+use rusqlite::Connection;
+use std::path::PathBuf;
 use std::process::Command;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <title>IMMOTA // CONTROL PLANE</title><style>
-body{background:#0b0d10;color:#e2e8f0;font-family:monospace;padding:1.5rem;max-width:880px;margin:auto}
+body{background:#0b0d10;color:#e2e8f0;font-family:monospace;padding:1.5rem;max-width:900px;margin:auto}
 .card{border:1px solid #1e293b;background:#11151c;padding:1.1rem;margin-bottom:1rem}
-.tabs{display:flex;gap:0.5rem;margin-bottom:1rem}
+.tabs{display:flex;gap:0.5rem;margin-bottom:1rem;flex-wrap:wrap}
 .tab{padding:0.45rem 0.9rem;border:1px solid #334155;cursor:pointer;background:#11151c}
 .tab.act{border-color:#10b981;color:#10b981;font-weight:bold}
 h2{margin:0 0 1rem;color:#10b981;font-size:1.15rem}
@@ -15,9 +17,10 @@ input,button{background:#0b0d10;color:#e2e8f0;border:1px solid #334155;padding:0
 button{cursor:pointer;border-color:#10b981;color:#10b981}
 button:hover{background:#10b981;color:#0b0d10}
 .ban{border-color:#ef4444;color:#ef4444}.ban:hover{background:#ef4444;color:#0b0d10}
-.row{display:flex;justify-content:space-between;align-items:center;padding:0.4rem 0;border-bottom:1px solid #1e293b;font-size:0.85rem}
-.on{color:#10b981;font-weight:bold}.off{color:#ef4444;font-weight:bold}
-pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;font-size:0.75rem;max-height:260px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:0.4rem 0;border-bottom:1px solid #1e293b;font-size:0.85rem;gap:0.5rem}
+.badge{display:inline-block;margin:0.2rem;padding:0.25rem 0.55rem;border:1px solid #334155;cursor:pointer}
+.on{color:#10b981;border-color:#10b981;font-weight:bold}.off{color:#ef4444;border-color:#ef4444}
+pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;font-size:0.75rem;max-height:280px}
 .pane{display:none}.pane.act{display:block}
 </style></head><body>
 <h2>[SYS] IMMOTA // UNIFIED MODULE CONTROL PLANE</h2>
@@ -26,24 +29,32 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
   <div class="tab" onclick="tab('gate',this)">GATE (OUT)</div>
   <div class="tab" onclick="tab('wall',this)">WALL (IN)</div>
   <div class="tab" onclick="tab('guard',this)">GUARD (FW)</div>
+  <div class="tab" onclick="tab('fim',this)">FIM (FILES)</div>
   <div class="tab" onclick="tab('audit',this)">AUDIT (SYS)</div>
 </div>
 <div id="p_all" class="pane act">
   <div class="card"><b>REGISTERED MODULES</b><div id="mods" style="margin-top:0.6rem"></div></div>
-  <div class="card"><b>UNIFIED SECURITY TIMELINE (IN + OUT)</b><div id="evs" style="margin-top:0.6rem"></div></div>
+  <div class="card"><b>UNIFIED SECURITY TIMELINE (IN + OUT + SYS)</b><div id="evs" style="margin-top:0.6rem"></div></div>
 </div>
 <div id="p_gate" class="pane">
-  <div class="card"><b>GATE SETTINGS // EGRESS DNS & PROXY</b><br><br>
-    Fallback DNS: <input id="g_fb" style="width:160px">
-    <button onclick="saveCfg('gate','fallback','g_fb')">Save</button>
-    <button onclick="gateAct('update','')">Pull & Reload Lists</button><br><br>
-    Quick Override: <input id="g_ov" placeholder="domain.com" style="width:200px">
+  <div class="card"><b>CATEGORIES (CLICK TO TOGGLE)</b><div id="cats" style="margin-top:0.6rem"></div></div>
+  <div class="card"><b>BLOCKLIST SUBSCRIPTIONS</b><br><br>
+    <input id="ncat" placeholder="category" style="width:120px">
+    <input id="nurl" placeholder="https://githubusercontent.com..." style="width:360px">
+    <button onclick="addList()">Add List</button>
+    <button onclick="gateAct('update','')">Pull & Reload</button>
+    <div id="lists" style="margin-top:0.7rem"></div>
+  </div>
+  <div class="card"><b>OVERRIDES & FALLBACK DNS</b><br><br>
+    Domain: <input id="g_ov" placeholder="domain.com" style="width:200px">
     <button class="ban" onclick="gateOv('block')">Block</button>
-    <button onclick="gateOv('allow')">Allow</button>
+    <button onclick="gateOv('allow')">Allow</button><br><br>
+    Fallback DNS: <input id="g_fb" style="width:160px">
+    <button onclick="saveCfg('gate','fallback','g_fb')">Save DNS</button>
   </div>
 </div>
 <div id="p_wall" class="pane">
-  <div class="card"><b>WALL SETTINGS // INBOUND WAF & RATE LIMIT</b><br><br>
+  <div class="card"><b>WALL SETTINGS // INBOUND WAF & AUTO-BAN IPS</b><br><br>
     Backend Target: <input id="w_tgt" style="width:180px">
     <button onclick="saveCfg('wall','target','w_tgt')">Save Target</button><br><br>
     Max Req / Min: <input id="w_rpm" style="width:80px">
@@ -55,6 +66,13 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
     IP Address: <input id="fw_ip" placeholder="192.168.1.99" style="width:200px">
     <button class="ban" onclick="fw('ban')">Ban Inbound IP</button>
     <button onclick="fw('unban')">Unban IP</button>
+  </div>
+</div>
+<div id="p_fim" class="pane">
+  <div class="card"><b>FILE INTEGRITY MONITOR (IMMOTA-FIM)</b><br><br>
+    <button onclick="fimAct('init')">Baseline Files</button>
+    <button onclick="fimAct('scan')">Run Integrity Scan</button>
+    <pre id="fim_out" style="margin-top:0.7rem">Click Run Integrity Scan to verify system files.</pre>
   </div>
 </div>
 <div id="p_audit" class="pane">
@@ -74,11 +92,17 @@ async function load(init){
     document.getElementById('w_rpm').value=r.cfg.w_rpm;
   }
   document.getElementById('mods').innerHTML=r.mods.map(m=>
-    `<div class="row"><span><b class="${m.en?'on':'off'}">[${m.dir}] ${m.name}</b> — ${m.desc}</span>`+
+    `<div class="row"><span><b class="${m.en?'on':'off'}" style="border:none">[${m.dir}] ${m.name}</b> — ${m.desc}</span>`+
     `<button onclick="togMod('${m.name}',${m.en?0:1})">${m.en?'Disable':'Enable'}</button></div>`
   ).join('');
+  document.getElementById('cats').innerHTML=r.cats.map(c=>
+    `<span class="badge ${c.blk?'on':'off'}" onclick="togCat('${c.name}')">${c.blk?'[BLK]':'[OK ]'} ${c.name}</span>`
+  ).join('');
+  document.getElementById('lists').innerHTML=r.lists.map(l=>
+    `<div class="row"><span style="word-break:break-all"><b>[${l.cat}]</b> ${l.url}</span><button class="ban" onclick="rmList(${l.id})">X</button></div>`
+  ).join('');
   document.getElementById('evs').innerHTML=r.evs.map(e=>
-    `<div class="row"><span><b style="color:${e.act==='BLOCK'?'#ef4444':'#10b981'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${e.ts}</span></div>`
+    `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${e.ts}</span></div>`
   ).join('')||'<div style="color:#64748b">No events yet.</div>';
   document.getElementById('socks').innerText=r.socks;
 }
@@ -89,11 +113,37 @@ async function saveCfg(mod,key,elId){
   alert('Saved '+mod+'.'+key);
 }
 async function togMod(n,v){await fetch('/api/mod',{method:'POST',body:n+'\n'+v});load(false);}
+async function togCat(c){await fetch('/api/cat',{method:'POST',body:c});load(false);}
+async function addList(){
+  const c=document.getElementById('ncat').value,u=document.getElementById('nurl').value;
+  if(!c||!u)return;
+  await fetch('/api/list_add',{method:'POST',body:c+'\n'+u});
+  document.getElementById('ncat').value='';document.getElementById('nurl').value='';load(false);
+}
+async function rmList(id){await fetch('/api/list_rm',{method:'POST',body:String(id)});load(false);}
 async function fw(a){const ip=document.getElementById('fw_ip').value;if(!ip)return;await fetch('/api/fw',{method:'POST',body:a+'\n'+ip});document.getElementById('fw_ip').value='';load(false);}
+async function fimAct(sub){const res=await(await fetch('/api/fim',{method:'POST',body:sub})).text();document.getElementById('fim_out').innerText=res;load(false);}
 async function gateAct(cmd,arg){await fetch('/api/gate',{method:'POST',body:cmd+'\n'+arg});load(false);}
 async function gateOv(act){const d=document.getElementById('g_ov').value;if(!d)return;await gateAct(act,d);document.getElementById('g_ov').value='';}
 load(true);setInterval(()=>load(false),2500);
 </script></body></html>"#;
+
+fn bin_path(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(name)))
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+fn gate_db_path() -> PathBuf {
+    if let Ok(h) = std::env::var("HOME") {
+        return PathBuf::from(h).join(".local/state/immota-gate/immota.db");
+    }
+    if let Ok(a) = std::env::var("APPDATA") {
+        return PathBuf::from(a).join("immota-gate/immota.db");
+    }
+    PathBuf::from("immota.db")
+}
 
 pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(bind).await?;
@@ -130,15 +180,33 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
     } else if first.starts_with("POST /api/mod") {
         if let Some((n, v)) = body.split_once('\n') {
             let sub = if v.trim() == "1" { "enable" } else { "disable" };
-            let _ = Command::new("immota").args(["mod", sub, n.trim()]).status();
+            let _ = Command::new(bin_path("immota")).args(["mod", sub, n.trim()]).status();
+        }
+    } else if first.starts_with("POST /api/cat") {
+        if let Ok(c) = Connection::open(gate_db_path()) {
+            let _ = c.execute("UPDATE categories SET blocked=1-blocked WHERE name=?1", [body]);
+            let _ = Command::new(bin_path("immota-gate")).arg("reload").status();
+        }
+    } else if first.starts_with("POST /api/list_add") {
+        if let Some((cat, url)) = body.split_once('\n') {
+            let _ = Command::new(bin_path("immota-gate")).args(["list", "add", cat.trim(), url.trim()]).status();
+        }
+    } else if first.starts_with("POST /api/list_rm") {
+        if let Ok(c) = Connection::open(gate_db_path()) {
+            let _ = c.execute("DELETE FROM list_sources WHERE id=?1", [body]);
         }
     } else if first.starts_with("POST /api/fw") {
         if let Some((a, ip)) = body.split_once('\n') {
-            let _ = Command::new("immota-guard").args([a.trim(), ip.trim()]).status();
+            let _ = Command::new(bin_path("immota-guard")).args([a.trim(), ip.trim()]).status();
         }
+    } else if first.starts_with("POST /api/fim") {
+        let out = Command::new(bin_path("immota-fim")).arg(body.trim()).output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_else(|e| e.to_string());
+        return ("text/plain", out);
     } else if first.starts_with("POST /api/gate") {
         if let Some((cmd, arg)) = body.split_once('\n') {
-            let mut c = Command::new("immota-gate");
+            let mut c = Command::new(bin_path("immota-gate"));
             c.arg(cmd.trim());
             if !arg.trim().is_empty() { c.arg(arg.trim()); }
             let _ = c.status();
@@ -150,6 +218,8 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
 fn build_state() -> String {
     let mut mods = Vec::new();
     let mut evs = Vec::new();
+    let mut cats = Vec::new();
+    let mut lists = Vec::new();
     let (mut fb, mut tgt, mut rpm) = ("auto".into(), "127.0.0.1:3000".into(), "60".into());
 
     if let Ok(conn) = open_core_db(&core_db_path()) {
@@ -180,7 +250,33 @@ fn build_state() -> String {
             }
         }
     }
-    let raw = Command::new("immota-audit").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+
+    if let Ok(gc) = Connection::open(gate_db_path()) {
+        if let Ok(mut st) = gc.prepare("SELECT name, blocked FROM categories ORDER BY name") {
+            let mut rows = st.query([]).unwrap();
+            while let Ok(Some(r)) = rows.next() {
+                let n: String = r.get(0).unwrap_or_default();
+                let b: i64 = r.get(1).unwrap_or(0);
+                cats.push(format!(r#"{{"name":"{}","blk":{}}}"#, n, b != 0));
+            }
+        }
+        if let Ok(mut st) = gc.prepare("SELECT id, category, url FROM list_sources ORDER BY category") {
+            let mut rows = st.query([]).unwrap();
+            while let Ok(Some(r)) = rows.next() {
+                let id: i64 = r.get(0).unwrap_or(0);
+                let c: String = r.get(1).unwrap_or_default();
+                let u: String = r.get(2).unwrap_or_default();
+                lists.push(format!(r#"{{"id":{},"cat":"{}","url":"{}"}}"#, id, c, u));
+            }
+        }
+    }
+
+    let raw = Command::new(bin_path("immota-audit")).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
     let esc = raw.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
-    format!(r#"{{"cfg":{{"g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"evs":[{}],"socks":"{}"}}"#, fb, tgt, rpm, mods.join(","), evs.join(","), esc)
+    format!(
+        r#"{{"cfg":{{"g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"evs":[{}],"socks":"{}"}}"#,
+        fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), evs.join(","), esc
+    )
 }

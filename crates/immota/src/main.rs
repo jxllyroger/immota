@@ -61,6 +61,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &conn, "audit", "SYS",
         "Live socket-to-process network auditor", "immota-audit",
     )?;
+    register_module(
+        &conn, "fim", "SYS",
+        "File integrity monitor for critical configs & binaries", "immota-fim",
+    )?;
 
     match cli.cmd {
         Cmd::Mod { action } => match action {

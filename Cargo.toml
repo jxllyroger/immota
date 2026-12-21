@@ -6,5 +6,6 @@ members = [
     "crates/immota-wall",
     "crates/immota-guard",
     "crates/immota-audit",
+    "crates/immota-fim",
     "immota-gate",
 ]
