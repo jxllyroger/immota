@@ -111,11 +111,11 @@ fn apply_ban(ip: &str, ban: bool) {
     #[cfg(target_os = "linux")]
     {
         if ban {
-            let _ = Command::new("sudo")
+            let _ = silent_cmd("sudo")
                 .args(["ufw", "insert", "1", "deny", "from", ip])
                 .status();
         } else {
-            let _ = Command::new("sudo")
+            let _ = silent_cmd("sudo")
                 .args(["ufw", "delete", "deny", "from", ip])
                 .status();
         }
@@ -124,7 +124,7 @@ fn apply_ban(ip: &str, ban: bool) {
     {
         let rule = format!("ImmotaBan_{}", ip);
         if ban {
-            let _ = Command::new("netsh")
+            let _ = silent_cmd("netsh")
                 .args([
                     "advfirewall", "firewall", "add", "rule",
                     &format!("name={}", rule), "dir=in",
@@ -132,7 +132,7 @@ fn apply_ban(ip: &str, ban: bool) {
                 ])
                 .status();
         } else {
-            let _ = Command::new("netsh")
+            let _ = silent_cmd("netsh")
                 .args([
                     "advfirewall", "firewall", "delete", "rule",
                     &format!("name={}", rule),
@@ -144,10 +144,20 @@ fn apply_ban(ip: &str, ban: bool) {
 
 fn show_status() {
     #[cfg(target_os = "linux")]
-    let _ = Command::new("sudo").args(["ufw", "status"]).status();
+    let _ = silent_cmd("sudo").args(["ufw", "status"]).status();
 
     #[cfg(target_os = "windows")]
-    let _ = Command::new("netsh")
+    let _ = silent_cmd("netsh")
         .args(["advfirewall", "show", "allprofiles", "state"])
         .status();
+}
+
+fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
+    let mut c = std::process::Command::new(prog);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c
 }

@@ -8,5 +8,10 @@ $Bins = @("immota","immota-gate","immota-tray","immota-wall","immota-guard","imm
 foreach ($b in $Bins) {
   gh release download $Tag -R $Repo -p "$b-windows-x86_64.exe" -O "$Dest\$b.exe" --clobber
 }
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($UserPath -notlike "*$Dest*") {
+  [Environment]::SetEnvironmentVariable("Path", "$UserPath;$Dest", "User")
+  $env:Path += ";$Dest"
+}
 & "$Dest\immota.exe" setup
 Write-Host "[SYS] Installed and configured Immota $Tag"

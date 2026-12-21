@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use clap::Parser;
 use immota_core::{core_db_path, get_config, log_security_event, open_core_db};
 use std::collections::HashMap;
@@ -28,7 +29,7 @@ fn inspect_payload(raw: &str) -> Option<&'static str> {
         ("union select", "sqli_probe"),
         ("or 1=1", "sqli_probe"),
         ("<script", "xss_probe"),
-        ("/etc/passwd", "lfi_probe"),
+        ("/etc/passwd", "lfi_probe"), ("win.ini", "lfi_probe"), ("boot.ini", "lfi_probe"),
     ];
     for (pat, reason) in rules {
         if low.contains(pat) { return Some(reason); }
@@ -133,6 +134,13 @@ fn record_strike(
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("immota-guard")))
             .unwrap_or_else(|| "immota-guard".into());
-        let _ = Command::new(bin).args(["ban", &ip_s]).status();
+        let mut c = Command::new(bin);
+        c.args(["ban", &ip_s]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x08000000);
+        }
+        let _ = c.status();
     }
 }

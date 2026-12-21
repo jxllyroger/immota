@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod setup;
 mod ui;
 use clap::{Parser, Subcommand};
@@ -44,6 +45,12 @@ enum ModCmd {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        #[link(name = "kernel32")]
+        extern "system" { fn AttachConsole(dwProcessId: u32) -> i32; }
+        AttachConsole(0xFFFFFFFF);
+    }
     let cli = Cli::parse();
     let dbp = core_db_path();
     let conn = open_core_db(&dbp)?;

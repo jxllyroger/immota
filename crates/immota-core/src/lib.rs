@@ -3,6 +3,10 @@ use rusqlite::{Connection, params};
 use std::path::{Path, PathBuf};
 
 pub fn core_db_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Ok(a) = std::env::var("APPDATA") {
+        return PathBuf::from(a).join("immota/core.db");
+    }
     if let Ok(h) = std::env::var("HOME") {
         return PathBuf::from(h).join(".local/state/immota/core.db");
     }
@@ -118,15 +122,21 @@ pub fn service_ctl(action: &str, svc: &str) {
     {
         let task = format!("Immota\\{}", svc);
         match action {
-            "enable" | "start" | "restart" => {
-                let _ = std::process::Command::new("schtasks")
-                    .args(["/Run", "/TN", &task])
-                    .status();
+            "enable" | "start" => {
+                let _ = std::process::Command::new("schtasks").args(["/Change", "/TN", &task, "/Enable"]).status();
+                let _ = std::process::Command::new("schtasks").args(["/Run", "/TN", &task]).status();
             }
-            "disable" | "stop" => {
-                let _ = std::process::Command::new("schtasks")
-                    .args(["/End", "/TN", &task])
-                    .status();
+            "restart" => {
+                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = std::process::Command::new("schtasks").args(["/Run", "/TN", &task]).status();
+            }
+            "disable" => {
+                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
+                let _ = std::process::Command::new("schtasks").args(["/Change", "/TN", &task, "/Disable"]).status();
+            }
+            "stop" => {
+                let _ = std::process::Command::new("schtasks").args(["/End", "/TN", &task]).status();
             }
             _ => {}
         }

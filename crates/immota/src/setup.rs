@@ -1,4 +1,4 @@
-use immota_core::{core_db_path, open_core_db, service_ctl, set_config};
+use immota_core::{core_db_path, get_config, open_core_db, service_ctl, set_config};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -12,7 +12,9 @@ fn bin_dir() -> PathBuf {
 pub fn run_setup() -> Result<(), Box<dyn std::error::Error>> {
     let dir = bin_dir();
     let conn = open_core_db(&core_db_path())?;
-    set_config(&conn, "gate", "upstream", "1.1.1.1:53");
+    if get_config(&conn, "gate", "upstream", "").is_empty() {
+        set_config(&conn, "gate", "upstream", "1.1.1.1:53");
+    }
     set_config(&conn, "gate", "fallback", "auto");
     set_config(&conn, "wall", "target", "127.0.0.1:3000");
     set_config(&conn, "wall", "rpm", "60");
@@ -89,20 +91,36 @@ fn setup_linux(dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 fn setup_windows(dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let d = dir.display();
     let tasks = [
-        ("immota-dns", format!("\"{d}\\immota-gate.exe\" dns --bind 127.0.0.1:53"), "ONLOGON"),
-        ("immota-wall", format!("\"{d}\\immota-wall.exe\""), "ONLOGON"),
-        ("immota-ui", format!("\"{d}\\immota.exe\" ui --bind 127.0.0.1:8085"), "ONLOGON"),
-        ("immota-fim", format!("\"{d}\\immota-fim.exe\" scan"), "HOURLY"),
-        ("immota-update", format!("\"{d}\\immota-gate.exe\" update"), "DAILY"),
+        ("immota-dns", format!("{d}\\immota-gate.exe"), "dns --bind 127.0.0.1:53", "ONLOGON"),
+        ("immota-wall", format!("{d}\\immota-wall.exe"), "", "ONLOGON"),
+        ("immota-ui", format!("{d}\\immota.exe"), "ui --bind 127.0.0.1:8085", "ONLOGON"),
+        ("immota-fim", format!("{d}\\immota-fim.exe"), "scan", "HOURLY"),
+        ("immota-update", format!("{d}\\immota-gate.exe"), "update", "DAILY"),
     ];
-    for (name, cmd, sched) in tasks {
-        let tn = format!("Immota\\{}", name);
-        let _ = Command::new("schtasks")
-            .args(["/Create", "/F", "/TN", &tn, "/TR", &cmd, "/SC", sched])
-            .status();
+    for (name, exe, args, sched) in tasks {
+        let act = if args.is_empty() {
+            format!("New-ScheduledTaskAction -Execute '{}'", exe.replace('\'', "''"))
+        } else {
+            format!("New-ScheduledTaskAction -Execute '{}' -Argument '{}'", exe.replace('\'', "''"), args.replace('\'', "''"))
+        };
+        let trig = match sched {
+            "ONLOGON" => "New-ScheduledTaskTrigger -AtLogOn",
+            "HOURLY" => "New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)",
+            _ => "New-ScheduledTaskTrigger -Daily -At 3am",
+        };
+        let ps = format!(
+            "$a = {act}; $t = {trig}; \
+             $st = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); \
+             Register-ScheduledTask -TaskName '{name}' -TaskPath '\\Immota\\' -Action $a -Trigger $t -Settings $st -RunLevel Highest -Force | Out-Null"
+        );
+        let _ = Command::new("powershell").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps]).status();
         if sched == "ONLOGON" {
             service_ctl("start", name);
         }
     }
+    let tray_cmd = format!("\"{d}\\immota-tray.exe\"");
+    let _ = Command::new("reg")
+        .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "ImmotaTray", "/t", "REG_SZ", "/d", &tray_cmd, "/f"])
+        .status();
     Ok(())
 }

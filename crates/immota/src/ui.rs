@@ -52,7 +52,7 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
     <button onclick="saveCfg('gate','fallback','g_fb')">Save Fallback</button><br><br>
     Override Domain: <input id="g_ov" placeholder="domain.com" style="width:200px">
     <button class="ban" onclick="gateOv('block')">Block</button>
-    <button onclick="gateOv('allow')">Allow</button>
+    <button onclick="gateOv('allow')">Allow</button><div id="ovs" style="margin-top:0.7rem"></div>
   </div>
 </div>
 <div id="p_wall" class="pane">
@@ -69,7 +69,7 @@ pre{background:#0b0d10;border:1px solid #1e293b;padding:0.75rem;overflow-x:auto;
     TTL (sec): <input id="fw_ttl" value="3600" style="width:80px">
     <button class="ban" onclick="fw('ban',document.getElementById('fw_ip').value)">Ban IP</button>
     <button onclick="fw('prune','')">Prune Expired</button>
-    <div id="bans" style="margin-top:0.8rem"></div>
+    <div id="bans" style="margin-top:0.8rem"></div><pre id="fw_stat" style="margin-top:0.7rem">Loading firewall status...</pre>
   </div>
 </div>
 <div id="p_fim" class="pane">
@@ -116,9 +116,9 @@ async function load(init){
     `<div class="row"><span>${f}</span><button class="ban" onclick="fimAct('rm','${f}')">X</button></div>`
   ).join('');
   document.getElementById('evs').innerHTML=r.evs.map(e=>
-    `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${e.ts}</span></div>`
+    `<div class="row"><span><b style="color:${e.act==='ALLOW'?'#10b981':'#ef4444'}">[${e.dir} ${e.act}]</b> [${e.mod}] ${e.target} (${e.reason})</span><span>${new Date(e.ts).toLocaleTimeString()}</span></div>`
   ).join('')||'<div style="color:#64748b">No events yet.</div>';
-  document.getElementById('socks').innerText=r.socks;
+  document.getElementById('socks').innerText=r.socks;document.getElementById('fw_stat').innerText=r.fw_stat;document.getElementById('ovs').innerHTML=r.ovs.map(o=>`<div class="row"><span><b style="color:${o.cat==='allow'?'#10b981':'#ef4444'}">[${o.cat.toUpperCase()}]</b> ${o.dom}</span><button class="ban" onclick="gateAct('ov_rm','${o.dom}')">X</button></div>`).join('')||'<div style="color:#64748b">No custom domain exceptions.</div>';
 }
 async function saveCfg(mod,key,elId){
   const val=document.getElementById(elId).value;
@@ -151,6 +151,10 @@ fn bin_path(name: &str) -> PathBuf {
 }
 
 fn gate_db_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Ok(a) = std::env::var("APPDATA") {
+        return PathBuf::from(a).join("immota-gate/immota.db");
+    }
     if let Ok(h) = std::env::var("HOME") {
         return PathBuf::from(h).join(".local/state/immota-gate/immota.db");
     }
@@ -159,6 +163,7 @@ fn gate_db_path() -> PathBuf {
     }
     PathBuf::from("immota.db")
 }
+fn jesc(s: &str) -> String { s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "") }
 
 pub async fn run_ui(bind: &str) -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(bind).await?;
@@ -195,16 +200,16 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
     } else if first.starts_with("POST /api/mod") {
         if let Some((n, v)) = body.split_once('\n') {
             let sub = if v.trim() == "1" { "enable" } else { "disable" };
-            let _ = Command::new(bin_path("immota")).args(["mod", sub, n.trim()]).status();
+            let _ = silent_cmd(bin_path("immota")).args(["mod", sub, n.trim()]).status();
         }
     } else if first.starts_with("POST /api/cat") {
         if let Ok(c) = Connection::open(gate_db_path()) {
             let _ = c.execute("UPDATE categories SET blocked=1-blocked WHERE name=?1", [body]);
-            let _ = Command::new(bin_path("immota-gate")).arg("reload").status();
+            let _ = silent_cmd(bin_path("immota-gate")).arg("reload").status();
         }
     } else if first.starts_with("POST /api/list_add") {
         if let Some((cat, url)) = body.split_once('\n') {
-            let _ = Command::new(bin_path("immota-gate")).args(["list", "add", cat.trim(), url.trim()]).status();
+            let _ = silent_cmd(bin_path("immota-gate")).args(["list", "add", cat.trim(), url.trim()]).status();
         }
     } else if first.starts_with("POST /api/list_rm") {
         if let Ok(c) = Connection::open(gate_db_path()) {
@@ -212,24 +217,31 @@ fn handle(first: &str, body: &str) -> (&'static str, String) {
         }
     } else if first.starts_with("POST /api/fw") {
         let p: Vec<&str> = body.splitn(3, '\n').collect();
-        let mut c = Command::new(bin_path("immota-guard"));
+        let mut c = silent_cmd(bin_path("immota-guard"));
         c.arg(p[0].trim());
         if p.len() > 1 && !p[1].trim().is_empty() { c.arg(p[1].trim()); }
         if p[0].trim() == "ban" && p.len() > 2 { c.args(["--ttl", p[2].trim()]); }
         let _ = c.status();
     } else if first.starts_with("POST /api/fim") {
         let (sub, arg) = body.split_once('\n').unwrap_or((body, ""));
-        let mut c = Command::new(bin_path("immota-fim"));
+        let mut c = silent_cmd(bin_path("immota-fim"));
         c.arg(sub.trim());
         if !arg.trim().is_empty() { c.arg(arg.trim()); }
         let out = c.output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
         return ("text/plain", out);
     } else if first.starts_with("POST /api/gate") {
         if let Some((cmd, arg)) = body.split_once('\n') {
-            let mut c = Command::new(bin_path("immota-gate"));
-            c.arg(cmd.trim());
-            if !arg.trim().is_empty() { c.arg(arg.trim()); }
-            let _ = c.status();
+            if cmd.trim() == "ov_rm" {
+                if let Ok(c) = Connection::open(gate_db_path()) {
+                    let _ = c.execute("DELETE FROM domains WHERE domain=?1 AND category IN ('manual','allow')", [arg.trim()]);
+                    let _ = silent_cmd(bin_path("immota-gate")).arg("reload").status();
+                }
+            } else {
+                let mut c = silent_cmd(bin_path("immota-gate"));
+                c.arg(cmd.trim());
+                if !arg.trim().is_empty() { c.arg(arg.trim()); }
+                let _ = c.status();
+            }
         }
     }
     ("text/plain", "ok".into())
@@ -241,7 +253,7 @@ fn build_state() -> String {
     let mut cats = Vec::new();
     let mut lists = Vec::new();
     let mut bans = Vec::new();
-    let mut fims = Vec::new();
+    let mut fims = Vec::new(); let mut ovs = Vec::new();
     let (mut up, mut fb, mut tgt, mut rpm) = (
         "192.168.68.64:53".into(), "auto".into(), "127.0.0.1:3000".into(), "60".into()
     );
@@ -275,7 +287,7 @@ fn build_state() -> String {
             let mut rows = st.query([]).unwrap();
             while let Ok(Some(r)) = rows.next() {
                 let p: String = r.get(0).unwrap_or_default();
-                fims.push(format!(r#""{}""#, p));
+                fims.push(format!(r#""{}""#, jesc(&p)));
             }
         }
         if let Ok(mut st) = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT 12") {
@@ -287,7 +299,7 @@ fn build_state() -> String {
                 let a: String = r.get(3).unwrap_or_default();
                 let t: String = r.get(4).unwrap_or_default();
                 let rsn: String = r.get(5).unwrap_or_default();
-                let sts = if ts.len() >= 19 { &ts[11..19] } else { &ts };
+                let sts = &ts;
                 evs.push(format!(r#"{{"ts":"{}","mod":"{}","dir":"{}","act":"{}","target":"{}","reason":"{}"}}"#, sts, m, d, a, t, rsn));
             }
         }
@@ -308,17 +320,35 @@ fn build_state() -> String {
                 let id: i64 = r.get(0).unwrap_or(0);
                 let c: String = r.get(1).unwrap_or_default();
                 let u: String = r.get(2).unwrap_or_default();
-                lists.push(format!(r#"{{"id":{},"cat":"{}","url":"{}"}}"#, id, c, u));
+                lists.push(format!(r#"{{"id":{},"cat":"{}","url":"{}"}}"#, id, jesc(&c), jesc(&u)));
+            }
+        }
+        if let Ok(mut st) = gc.prepare("SELECT domain, category FROM domains WHERE category IN ('manual','allow') ORDER BY domain") {
+            let mut rows = st.query([]).unwrap();
+            while let Ok(Some(r)) = rows.next() {
+                let d: String = r.get(0).unwrap_or_default();
+                let c: String = r.get(1).unwrap_or_default();
+                ovs.push(format!(r#"{{"dom":"{}","cat":"{}"}}"#, jesc(&d), jesc(&c)));
             }
         }
     }
 
-    let raw = Command::new(bin_path("immota-audit")).output()
+    let fw_raw = silent_cmd(bin_path("immota-guard")).arg("status").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default(); let fw_esc = jesc(&fw_raw); let raw = silent_cmd(bin_path("immota-audit")).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     let esc = raw.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "");
     format!(
-        r#"{{"cfg":{{"g_up":"{}","g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"bans":[{}],"fims":[{}],"evs":[{}],"socks":"{}"}}"#,
-        up, fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), bans.join(","), fims.join(","), evs.join(","), esc
+        r#"{{"cfg":{{"g_up":"{}","g_fb":"{}","w_tgt":"{}","w_rpm":"{}"}},"mods":[{}],"cats":[{}],"lists":[{}],"bans":[{}],"fims":[{}],"ovs":[{}],"evs":[{}],"fw_stat":"{}","socks":"{}"}}"#,
+        up, fb, tgt, rpm, mods.join(","), cats.join(","), lists.join(","), bans.join(","), fims.join(","), ovs.join(","), evs.join(","), fw_esc, esc
     )
+}
+
+fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
+    let mut c = std::process::Command::new(prog);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c
 }

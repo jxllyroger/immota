@@ -43,10 +43,25 @@ fn ensure_table(conn: &Connection) {
 }
 
 fn seed_defaults(conn: &Connection) {
-    let mut v = vec!["/etc/nsswitch.conf".to_string(), "/etc/hosts".to_string()];
-    if let Ok(h) = std::env::var("HOME") {
-        for b in ["immota", "immota-gate", "immota-wall", "immota-guard", "immota-fim"] {
-            v.push(format!("{}/.local/bin/{}", h, b));
+    let mut v = Vec::new();
+    #[cfg(unix)]
+    {
+        v.push("/etc/nsswitch.conf".to_string());
+        v.push("/etc/hosts".to_string());
+        if let Ok(h) = std::env::var("HOME") {
+            for b in ["immota", "immota-gate", "immota-tray", "immota-wall", "immota-guard", "immota-audit", "immota-fim"] {
+                v.push(format!("{}/.local/bin/{}", h, b));
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        v.push(r"C:\Windows\System32\drivers\etc\hosts".to_string());
+        v.push(r"C:\ProgramData\ssh\administrators_authorized_keys".to_string());
+        if let Ok(la) = std::env::var("LOCALAPPDATA") {
+            for b in ["immota.exe", "immota-gate.exe", "immota-tray.exe", "immota-wall.exe", "immota-guard.exe", "immota-audit.exe", "immota-fim.exe"] {
+                v.push(format!(r"{}\immota\bin\{}", la, b));
+            }
         }
     }
     for p in v {

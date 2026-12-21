@@ -9,3 +9,7 @@ Modular, zero-telemetry host security & traffic control plane in Rust.
 - `immota-wall` (`crates/immota-wall`): Inbound WAF & rate-limiting reverse proxy
 - `immota-guard` (`crates/immota-guard`): Host firewall IP & port rule orchestrator
 - `immota-audit` (`crates/immota-audit`): Live socket-to-process network auditor
+
+## Uninstall
+- **Linux:** ./uninstall.sh`r
+- **Windows:** .\uninstall.ps1`r

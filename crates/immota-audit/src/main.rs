@@ -29,10 +29,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn dump_sockets() {
     #[cfg(target_os = "linux")]
     {
-        let _ = Command::new("ss").args(["-tupn"]).status();
+        let _ = silent_cmd("ss").args(["-tupn"]).status();
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("netstat").args(["-ano"]).status();
+        let _ = silent_cmd("netstat").args(["-ano"]).status();
     }
+}
+
+fn silent_cmd<S: AsRef<std::ffi::OsStr>>(prog: S) -> std::process::Command {
+    let mut c = std::process::Command::new(prog);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c
 }
