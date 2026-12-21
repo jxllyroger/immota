@@ -1,0 +1,70 @@
+use chrono::Utc;
+use rusqlite::{Connection, params};
+use std::path::{Path, PathBuf};
+
+pub fn core_db_path() -> PathBuf {
+    if let Ok(h) = std::env::var("HOME") {
+        return PathBuf::from(h).join(".local/state/immota/core.db");
+    }
+    if let Ok(a) = std::env::var("APPDATA") {
+        return PathBuf::from(a).join("immota/core.db");
+    }
+    PathBuf::from("immota-core.db")
+}
+
+pub fn open_core_db(path: &Path) -> rusqlite::Result<Connection> {
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS modules (
+            name TEXT PRIMARY KEY,
+            direction TEXT NOT NULL,
+            description TEXT NOT NULL,
+            binary TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            module TEXT NOT NULL,
+            dir TEXT NOT NULL,
+            act TEXT NOT NULL,
+            target TEXT NOT NULL,
+            reason TEXT NOT NULL
+        );",
+    )?;
+    Ok(conn)
+}
+
+pub fn register_module(
+    conn: &Connection,
+    name: &str,
+    dir: &str,
+    desc: &str,
+    bin: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO modules (name, direction, description, binary, enabled)
+         VALUES (?1, ?2, ?3, ?4, 1)",
+        params![name, dir, desc, bin],
+    )?;
+    Ok(())
+}
+
+pub fn log_security_event(
+    conn: &Connection,
+    module: &str,
+    dir: &str,
+    act: &str,
+    target: &str,
+    reason: &str,
+) {
+    let ts = Utc::now().to_rfc3339();
+    let _ = conn.execute(
+        "INSERT INTO events (ts, module, dir, act, target, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![ts, module, dir, act, target, reason],
+    );
+}
