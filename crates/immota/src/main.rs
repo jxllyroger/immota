@@ -1,12 +1,18 @@
+mod fim;
+mod gate;
+mod guard;
 mod setup;
 mod ui;
+mod ui_html;
+mod wall;
+
 use clap::{Parser, Subcommand};
-use immota_core::{core_db_path, open_core_db, register_module, service_ctl};
-use std::path::PathBuf;
-use std::process::Command;
+use immota_core::{db, os, SecurityModule};
+use std::sync::Arc;
+use tokio::sync::watch;
 
 #[derive(Parser)]
-#[command(name = "immota", version, about = "Immota Sovereign Security Core")]
+#[command(name = "immota", version, about = "Immota Sovereign Security Control Plane")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -14,117 +20,119 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Run the unified background security daemon
+    Daemon {
+        #[arg(short, long, default_value = "127.0.0.1:8085")]
+        bind: String,
+    },
+    /// Install background service, pull rules, and baseline files
+    Setup,
+    /// Stop service, restore DNS, and flush firewall rules
+    Uninstall,
     /// Manage pluggable security modules
     Mod {
         #[command(subcommand)]
         action: ModCmd,
     },
-    /// Configure services, timers/tasks, and initial baselines
-    Setup,
-    /// Launch the unified Immota web control plane
-    Ui {
-        #[arg(short, long, default_value = "127.0.0.1:8085")]
-        bind: String,
-    },
-    /// View unified IN/OUT security telemetry events
+    /// View recent security events
     Events {
-        #[arg(short, long, default_value_t = 15)]
+        #[arg(short, long, default_value_t = 20)]
         limit: usize,
     },
+    /// Ban an IP address immediately
+    Ban {
+        ip: String,
+        #[arg(short, long, default_value_t = 3600)]
+        ttl: i64,
+    },
+    /// Unban an IP address
+    Unban { ip: String },
 }
 
 #[derive(Subcommand)]
 enum ModCmd {
-    /// List registered modules and status
     Ls,
-    /// Enable and start a module
-    Enable { name: String },
-    /// Disable and stop a module
-    Disable { name: String },
+    Enable { id: String },
+    Disable { id: String },
 }
 
-fn gate_bin() -> PathBuf {
-    let name = if cfg!(windows) { "immota-gate.exe" } else { "immota-gate" };
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)))
-        .unwrap_or_else(|| PathBuf::from(name))
-}
-
-fn set_gate_dns(state: &str) {
-    let mut c = Command::new(gate_bin());
-    c.args(["sysdns", state]);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
-    let _ = c.status();
+fn registered_modules() -> Vec<Arc<dyn SecurityModule>> {
+    vec![
+        Arc::new(gate::GateModule),
+        Arc::new(wall::WallModule),
+        Arc::new(guard::GuardModule),
+        Arc::new(fim::FimModule),
+    ]
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    let dbp = core_db_path();
-    let conn = open_core_db(&dbp)?;
-
-    register_module(&conn, "gate", "OUT", "DNS sinkhole & HTTP/HTTPS egress proxy", "immota-gate")?;
-    register_module(&conn, "wall", "IN", "Inbound WAF & rate-limiting reverse proxy", "immota-wall")?;
-    register_module(&conn, "guard", "IN", "Host firewall IP & port rule manager", "immota-guard")?;
-    register_module(&conn, "audit", "SYS", "Live socket-to-process network auditor", "immota-audit")?;
-    register_module(&conn, "fim", "SYS", "File integrity monitor for critical configs & binaries", "immota-fim")?;
+    let mods = registered_modules();
+    if let Ok(conn) = db::open() {
+        for m in &mods {
+            let meta = m.meta();
+            db::register_module(&conn, meta.id, meta.direction, meta.summary);
+        }
+    }
 
     match cli.cmd {
-        Cmd::Mod { action } => match action {
-            ModCmd::Ls => {
-                let mut st = conn.prepare("SELECT name, direction, enabled, description FROM modules ORDER BY name")?;
-                let rows = st.query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, String>(3)?))
-                })?;
-                println!("{:<10} {:<5} {:<9} {}", "MODULE", "DIR", "STATE", "DESCRIPTION");
-                for r in rows.flatten() {
-                    println!("{:<10} {:<5} {:<9} {}", r.0, r.1, if r.2 { "ENABLED" } else { "DISABLED" }, r.3);
+        Cmd::Daemon { bind } => {
+            let (tx, rx) = watch::channel(0u64);
+            for m in mods {
+                let r = rx.clone();
+                tokio::spawn(async move { m.run(r).await; });
+            }
+            println!("[SYS] Immota daemon active at http://{}", bind);
+            ui::serve(&bind, tx).await;
+        }
+        Cmd::Setup => setup::install_all().await,
+        Cmd::Uninstall => setup::uninstall_all(),
+        Cmd::Mod { action } => {
+            let conn = db::open()?;
+            match action {
+                ModCmd::Ls => {
+                    let mut st = conn.prepare("SELECT id, direction, enabled, summary FROM modules ORDER BY id")?;
+                    let rows = st.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,i64>(2)? != 0, r.get::<_,String>(3)?)))?;
+                    println!("{:<10} {:<5} {:<9} {}", "MODULE", "DIR", "STATE", "SUMMARY");
+                    for (id, dir, en, sum) in rows.flatten() {
+                        println!("{:<10} {:<5} {:<9} {}", id, dir, if en { "ENABLED" } else { "DISABLED" }, sum);
+                    }
+                }
+                ModCmd::Enable { id } => {
+                    conn.execute("UPDATE modules SET enabled = 1 WHERE id = ?1", [&id])?;
+                    if id == "gate" { os::set_system_dns(true, "auto"); }
+                    println!("[SYS] Enabled {}", id);
+                }
+                ModCmd::Disable { id } => {
+                    conn.execute("UPDATE modules SET enabled = 0 WHERE id = ?1", [&id])?;
+                    if id == "gate" {
+                        let fb = db::get_config(&conn, "gate", "fallback", "auto");
+                        os::set_system_dns(false, &fb);
+                    }
+                    println!("[SYS] Disabled {}", id);
                 }
             }
-            ModCmd::Enable { name } => {
-                conn.execute("UPDATE modules SET enabled = 1 WHERE name = ?1", [&name])?;
-                let svc = match name.as_str() {
-                    "gate" => Some("immota-dns"),
-                    "wall" => Some("immota-wall"),
-                    "fim" => Some(if cfg!(windows) { "immota-fim" } else { "immota-fim.timer" }),
-                    _ => None,
-                };
-                if let Some(u) = svc { service_ctl("enable", u); }
-                if name == "gate" { set_gate_dns("on"); }
-                println!("[SYS] Module [{}] enabled", name);
-            }
-            ModCmd::Disable { name } => {
-                conn.execute("UPDATE modules SET enabled = 0 WHERE name = ?1", [&name])?;
-                if name == "gate" { set_gate_dns("off"); }
-                let svc = match name.as_str() {
-                    "gate" => Some("immota-dns"),
-                    "wall" => Some("immota-wall"),
-                    "fim" => Some(if cfg!(windows) { "immota-fim" } else { "immota-fim.timer" }),
-                    _ => None,
-                };
-                if let Some(u) = svc { service_ctl("disable", u); }
-                println!("[SYS] Module [{}] disabled", name);
-            }
-        },
-        Cmd::Setup => setup::run_setup()?,
-        Cmd::Ui { bind } => ui::run_ui(&bind).await?,
+        }
         Cmd::Events { limit } => {
+            let conn = db::open()?;
             let mut st = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT ?1")?;
-            let rows = st.query_map([limit as i64], |r| {
-                Ok((
-                    r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
-                ))
-            })?;
-            for r in rows.flatten() {
-                let t = if r.0.len() >= 19 { &r.0[11..19] } else { &r.0 };
-                println!("[{}] [{}] {:<3} {:<5} {} ({})", t, r.1, r.2, r.3, r.4, r.5);
+            let rows = st.query_map([limit as i64], |r| Ok((
+                r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?,
+                r.get::<_,String>(3)?, r.get::<_,String>(4)?, r.get::<_,String>(5)?
+            )))?;
+            for (ts, m, d, a, tgt, rsn) in rows.flatten() {
+                let t = if ts.len() >= 19 { &ts[11..19] } else { &ts };
+                println!("[{}] [{}] {:<3} {:<5} {} ({})", t, m, d, a, tgt, rsn);
             }
+        }
+        Cmd::Ban { ip, ttl } => {
+            guard::ban_ip(&ip, "cli_ban", ttl);
+            println!("[BLK] Banned {} (ttl={}s)", ip, ttl);
+        }
+        Cmd::Unban { ip } => {
+            guard::unban_ip(&ip);
+            println!("[OK ] Unbanned {}", ip);
         }
     }
     Ok(())

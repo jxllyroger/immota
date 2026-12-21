@@ -3,9 +3,4 @@ resolver = "2"
 members = [
     "crates/immota-core",
     "crates/immota",
-    "crates/immota-wall",
-    "crates/immota-guard",
-    "crates/immota-audit",
-    "crates/immota-fim",
-    "immota-gate",
 ]

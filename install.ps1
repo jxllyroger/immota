@@ -1,26 +1,16 @@
 $ErrorActionPreference = "Stop"
-$Repo = "jxllyroger/immota"
-$HostUrl = "https://github.com"
-$BaseUrl = "$HostUrl/$Repo"
-
-$LatestResponse = Invoke-WebRequest -Uri "$BaseUrl/releases/latest" -MaximumRedirection 5 -UseBasicParsing
-$Tag = ($LatestResponse.BaseResponse.ResponseUri.AbsoluteUri -split '/tag/')[-1]
-if ([string]::IsNullOrWhiteSpace($Tag) -or $Tag -like "*releases*") {
-    throw "[ERR] Could not resolve latest release tag for $Repo."
-}
+$Base = "https://github.com/jxllyroger/immota"
+$Res = Invoke-WebRequest -Uri "$Base/releases/latest" -MaximumRedirection 5 -UseBasicParsing
+$Tag = ($Res.BaseResponse.ResponseUri.AbsoluteUri -split '/tag/')[-1]
 
 $Dest = "$env:LOCALAPPDATA\immota\bin"
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+Invoke-RestMethod -Uri "$Base/releases/download/$Tag/immota-windows-x86_64.exe" -OutFile "$Dest\immota.exe"
 
-$Bins = @("immota","immota-gate","immota-tray","immota-wall","immota-guard","immota-audit","immota-fim")
-foreach ($b in $Bins) {
-    Write-Host "[DL ] $b ($Tag)..."
-    Invoke-RestMethod -Uri "$BaseUrl/releases/download/$Tag/$b-windows-x86_64.exe" -OutFile "$Dest\$b.exe"
-}
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath -notlike "*$Dest*") {
     [Environment]::SetEnvironmentVariable("Path", "$UserPath;$Dest", "User")
     $env:Path += ";$Dest"
 }
 & "$Dest\immota.exe" setup
-Write-Host "[SYS] Installed and configured Immota $Tag"
+Write-Host "[SYS] Installed Immota $Tag"

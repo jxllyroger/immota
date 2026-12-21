@@ -1,35 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="jxllyroger/immota"
-HOST="https://github.com"
-BASE_URL="${HOST}/${REPO}"
+OS=$(uname -s)
+case "$OS" in
+  Linux) OS_TAG="linux" ;;
+  Darwin) OS_TAG="darwin" ;;
+  *) echo "[ERR] Unsupported OS: $OS" >&2; exit 1 ;;
+esac
 
 ARCH=$(uname -m)
 case "$ARCH" in
-  x86_64) ARCH="x86_64" ;;
-  aarch64|arm64) ARCH="aarch64" ;;
+  x86_64) ARCH_TAG="x86_64" ;;
+  aarch64|arm64) ARCH_TAG="aarch64" ;;
   *) echo "[ERR] Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
-TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${BASE_URL}/releases/latest" | sed 's#.*/tag/##')
-if [[ -z "$TAG" || "$TAG" == *"releases"* ]]; then
-  echo "[ERR] Could not resolve latest release tag for ${REPO}." >&2
-  exit 1
-fi
-
+BASE="https://github.com/jxllyroger/immota"
+TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE/releases/latest" | sed 's#.*/tag/##')
 DEST="$HOME/.local/bin"
 mkdir -p "$DEST"
 
-for b in immota immota-gate immota-tray immota-wall immota-guard immota-audit immota-fim; do
-  echo "[DL ] ${b} (${TAG})..."
-  curl -fsSL "${BASE_URL}/releases/download/${TAG}/${b}-linux-${ARCH}" -o "${DEST}/${b}"
-  chmod +x "${DEST}/${b}"
-done
+curl -fsSL "$BASE/releases/download/$TAG/immota-$OS_TAG-$ARCH_TAG" -o "$DEST/immota"
+chmod +x "$DEST/immota"
 
-sudo setcap 'cap_net_bind_service=+ep' "${DEST}/immota-gate" || true
-"${DEST}/immota" setup
-echo "[SYS] Installed and configured Immota ${TAG}"
-if [[ ":$PATH:" != *":${DEST}:"* ]]; then
-  echo "[WARN] Add 'export PATH=\"\$HOME/.local/bin:\$PATH\"' to your shell profile."
+if [ "$OS_TAG" = "linux" ]; then
+  sudo setcap 'cap_net_bind_service=+ep' "$DEST/immota" || true
 fi
+
+"$DEST/immota" setup
+echo "[SYS] Installed Immota $TAG ($OS_TAG-$ARCH_TAG)"
