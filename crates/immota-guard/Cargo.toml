@@ -6,3 +6,5 @@ edition = "2021"
 [dependencies]
 immota-core = { path = "../immota-core" }
 clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+chrono = "0.4"
