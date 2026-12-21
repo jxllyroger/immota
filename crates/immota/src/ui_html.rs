@@ -108,9 +108,9 @@ const post=(u,b)=>fetch(u,{method:"POST",headers:{"X-Immota-UI":"1"},body:b});
 function applyTheme(t){document.documentElement.setAttribute("data-theme",t);document.getElementById("thm").innerText=t==="dark"?"Light Mode":"Dark Mode";}
 function togTheme(){const n=document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark";localStorage.setItem("immota_theme",n);applyTheme(n);}
 applyTheme(localStorage.getItem("immota_theme")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
-function go(id,el){document.querySelectorAll(".tab").forEach(t=>t.classList.remove("act"));document.querySelectorAll(".pane").forEach(p=>p.classList.remove("act"));el.classList.add("act");document.getElementById("p_"+id).classList.add("act");}
+function go(id,el){document.querySelectorAll(".tab").forEach(t=>t.classList.remove("act"));document.querySelectorAll(".pane").forEach(p=>p.classList.remove("act"));el.classList.add("act");document.getElementById("p_"+id).classList.add("act");if(id==="fw"||id==="sys")load(false);}
 async function load(init){
-  const r=await(await fetch("/api/state")).json();
+  const activePane=document.querySelector(".pane.act")?.id||"";const full=init||activePane==="p_fw"||activePane==="p_sys";const r=await(await fetch(full?"/api/state?full=1":"/api/state")).json();
   document.getElementById("k_out").innerText=r.kpi.out_blk;document.getElementById("k_in").innerText=r.kpi.in_blk;
   document.getElementById("k_ban").innerText=r.kpi.bans;document.getElementById("k_rul").innerText=r.kpi.rules.toLocaleString();
   if(init){document.getElementById("g_up").value=r.cfg.g_up;document.getElementById("g_fb").value=r.cfg.g_fb;document.getElementById("w_tgt").value=r.cfg.w_tgt;document.getElementById("w_rpm").value=r.cfg.w_rpm;}
@@ -122,7 +122,7 @@ async function load(init){
   document.getElementById("lists").innerHTML=r.lists.map(l=>`<div class="row"><span style="word-break:break-all"><b>[${esc(l.cat)}]</b> ${esc(l.url)}</span><button class="bad" onclick="post(\x27/api/lists/rm\x27,\x27${Number(l.id)}\x27).then(()=>load(false))">Remove</button></div>`).join("");
   document.getElementById("fims").innerHTML=r.fims.map(f=>`<div class="row"><span>${esc(f.path)}</span><button class="bad" onclick="post(\x27/api/fim\x27,\x27rm\\n${esc(f.path)}\x27).then(()=>load(false))">Remove</button></div>`).join("");
   document.getElementById("mods").innerHTML=r.mods.map(m=>`<div class="row"><div><b>${esc(m.id)}</b> <span class="pill">${esc(m.dir)}</span><div style="color:var(--mut);font-size:12px">${esc(m.summary)}</div></div><button class="${m.en?"":"pri"}" onclick="post(\x27/api/module\x27,\x27${esc(m.id)}\\n${m.en?0:1}\x27).then(()=>load(false))">${m.en?"Disable":"Enable"}</button></div>`).join("");
-  document.getElementById("fw_stat").innerText=r.fw_stat||"No firewall output.";document.getElementById("socks").innerText=r.socks||"No socket output.";
+  if(r.fw_stat)document.getElementById("fw_stat").innerText=r.fw_stat;if(r.socks)document.getElementById("socks").innerText=r.socks;
 }
 async function saveCfg(m,k,id){await post("/api/cfg",[m,k,document.getElementById(id).value].join(String.fromCharCode(10)));load(true);}
 async function ov(a){const d=document.getElementById("g_ov").value;if(!d)return;await post("/api/ov",[a,d].join(String.fromCharCode(10)));document.getElementById("g_ov").value="";load(false);}

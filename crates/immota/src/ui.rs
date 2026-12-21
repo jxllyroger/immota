@@ -58,7 +58,7 @@ pub async fn serve(bind: &str, reload_tx: watch::Sender<u64>) {
 
 fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, String) {
     if first.starts_with("GET / ") { return ("text/html; charset=utf-8", super::ui_html::HTML.to_string()); }
-    if first.starts_with("GET /api/state") { return ("application/json", state_json()); }
+    if first.starts_with("GET /api/state") { return ("application/json", state_json(first.contains("full=1"))); }
     let Ok(conn) = db::open() else { return ("text/plain", "db err".into()) };
     if first.starts_with("POST /api/module") {
         if let Some((id, val)) = body.split_once('\n') {
@@ -120,7 +120,7 @@ fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, St
     ("text/plain", "ok".into())
 }
 
-fn state_json() -> String {
+fn state_json(full: bool) -> String {
     let Ok(conn) = db::open() else { return "{}".into() };
     let rules_count: i64 = conn.query_row("SELECT COUNT(*) FROM domains", [], |r| r.get(0)).unwrap_or(0);
     let out_blk: i64 = conn.query_row("SELECT COUNT(*) FROM events WHERE dir='OUT' AND act='BLOCK'", [], |r| r.get(0)).unwrap_or(0);
@@ -181,6 +181,6 @@ fn state_json() -> String {
             "w_rpm": db::get_config(&conn, "wall", "rpm", "60"),
         },
         "mods": mods, "cats": cats, "lists": lists, "ovs": ovs, "bans": bans, "fims": fims, "evs": evs,
-        "fw_stat": os::firewall_status(), "socks": os::active_sockets()
+        "fw_stat": if full { os::firewall_status() } else { String::new() }, "socks": if full { os::active_sockets() } else { String::new() }
     }).to_string()
 }
