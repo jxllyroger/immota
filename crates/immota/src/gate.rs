@@ -78,9 +78,10 @@ async fn run_sinkhole_http() {
     }
 }
 pub fn seed_defaults(conn: &Connection) {
+    let _ = conn.execute("UPDATE OR REPLACE list_sources SET url = replace(url, '//githubusercontent.com/', '//raw.githubusercontent.com/')", []);
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM list_sources", [], |r| r.get(0)).unwrap_or(0);
     if count == 0 {
-        let host = "https://githubusercontent.com";
+        let host = "https://raw.githubusercontent.com";
         let lists = [
             ("ads", format!("{}/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt", host)),
             ("social", format!("{}/StevenBlack/hosts/master/alternates/social/hosts", host)),
