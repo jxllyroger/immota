@@ -13,22 +13,29 @@ pub fn cmd<S: AsRef<OsStr>>(prog: S) -> Command {
 }
 
 pub fn set_system_dns(enable: bool, fallback: &str) {
+    if enable && !sinkhole_answers() {
+        eprintln!("[ERR] Nothing is resolving on 127.0.0.1:53; system DNS left unchanged.");
+        return;
+    }
+ if enable { if let Some(dns) = capture_dhcp_dns() { if let Ok(c) = crate::db::open() { crate::db::set_config(&c, "gate", "detected_upstream", &dns); } } }
     #[cfg(target_os = "linux")]
     {
         let Ok(out) = cmd("nmcli").args(["-t", "-f", "NAME", "connection", "show", "--active"]).output() else { return };
-        let name = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
-        if name.is_empty() { return; }
-        if enable {
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.ignore-auto-dns", "yes"]).status();
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.dns", "127.0.0.1"]).status();
-        } else if fallback == "auto" || fallback.is_empty() {
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.dns", ""]).status();
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.ignore-auto-dns", "no"]).status();
-        } else {
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.ignore-auto-dns", "yes"]).status();
-            let _ = cmd("nmcli").args(["con", "mod", &name, "ipv4.dns", fallback]).status();
+        for raw in String::from_utf8_lossy(&out.stdout).lines() {
+            let name = raw.trim();
+            if name.is_empty() || name == "lo" { continue; }
+            if enable {
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.ignore-auto-dns", "yes"]).status();
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.dns", "127.0.0.1"]).status();
+            } else if fallback == "auto" || fallback.is_empty() {
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.dns", ""]).status();
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.ignore-auto-dns", "no"]).status();
+            } else {
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.ignore-auto-dns", "yes"]).status();
+                let _ = cmd("nmcli").args(["con", "mod", name, "ipv4.dns", fallback]).status();
+            }
+            let _ = cmd("nmcli").args(["con", "up", name]).status();
         }
-        let _ = cmd("nmcli").args(["con", "up", &name]).status();
     }
     #[cfg(target_os = "macos")]
     {
@@ -112,4 +119,68 @@ pub fn active_sockets() -> String {
     #[cfg(target_os = "windows")]
     return cmd("netstat").args(["-ano"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+}
+pub fn capture_dhcp_dns() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = cmd("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses -and $_.ServerAddresses[0] -ne '127.0.0.1' } | Select-Object -First 1).ServerAddresses[0]",
+            ])
+            .output()
+            .ok()?;
+        let ip = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !ip.is_empty() && ip != "127.0.0.1" {
+            return Some(format!("{}:53", ip));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(txt) = std::fs::read_to_string("/etc/resolv.conf") {
+            for line in txt.lines() {
+                if let Some(ip) = line.trim().strip_prefix("nameserver ") {
+                    let ip = ip.trim();
+                    if !ip.starts_with("127.") && ip != "::1" {
+                        return Some(format!("{}:53", ip));
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = cmd("scutil").args(["--dns"]).output().ok()?;
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if let Some(ip) = line.trim().strip_prefix("nameserver[0] :") {
+                let ip = ip.trim();
+                if !ip.starts_with("127.") && ip != "::1" {
+                    return Some(format!("{}:53", ip));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn sinkhole_answers() -> bool {
+    use std::net::UdpSocket;
+    use std::time::Duration;
+    // DNS query: example.com, type A
+    let query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01";
+    let Ok(sock) = UdpSocket::bind("127.0.0.1:0") else { return false };
+    if sock.connect("127.0.0.1:53").is_err() || sock.set_read_timeout(Some(Duration::from_secs(1))).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..8 {
+        if sock.send(query).is_ok() {
+            if let Ok(n) = sock.recv(&mut buf) {
+                if n >= 12 && buf[..2] == query[..2] && buf[3] & 0x0f == 0 { return true; }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
 }
