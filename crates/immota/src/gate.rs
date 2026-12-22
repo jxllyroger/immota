@@ -150,21 +150,35 @@ pub async fn update_lists() -> usize {
     }).unwrap_or_default();
     let client = reqwest::Client::builder().user_agent("immota/0.4").timeout(std::time::Duration::from_secs(10)).build().unwrap_or_else(|_| reqwest::Client::new());
     let mut parsed = Vec::new();
+    let mut failed = HashSet::new();
     for (cat, url) in sources {
-        let Ok(resp) = client.get(&url).send().await else { continue };
-        let Ok(text) = resp.text().await else { continue };
-        for line in text.lines() {
-            let clean = line.split('#').next().unwrap_or("").trim();
-            if clean.is_empty() { continue; }
-            let dom = clean.split_whitespace().last().unwrap_or("").trim().to_lowercase();
-            if !dom.is_empty() && dom != "localhost" { parsed.push((dom, cat.clone())); }
+        let text = match client.get(&url).send().await.and_then(|r| r.error_for_status()) {
+            Ok(resp) => resp.text().await.ok(),
+            Err(_) => None,
+        };
+        let before = parsed.len();
+        if let Some(text) = text.filter(|t| !t.trim_start().starts_with('<')) {
+            for line in text.lines() {
+                let clean = line.split('#').next().unwrap_or("").trim();
+                let dom = clean.split_whitespace().last().unwrap_or("").to_lowercase();
+                if dom.contains('.') && dom.chars().all(|c| c.is_alphanumeric() || "-_.*".contains(c)) {
+                    parsed.push((dom, cat.clone()));
+                }
+            }
+        }
+        if parsed.len() == before {
+            eprintln!("[WARN] No domains from {}; keeping old '{}' entries.", url, cat);
+            failed.insert(cat);
         }
     }
     let count = parsed.len();
     let _ = tokio::task::spawn_blocking(move || {
         let Ok(mut conn) = db::open() else { return };
         let Ok(tx) = conn.transaction() else { return };
-        let _ = tx.execute("DELETE FROM domains WHERE category NOT IN ('manual', 'allow')", []);
+        let mut keep = vec!["manual".to_string(), "allow".to_string()];
+        keep.extend(failed);
+        let marks = vec!["?"; keep.len()].join(",");
+        let _ = tx.execute(&format!("DELETE FROM domains WHERE category NOT IN ({marks})"), rusqlite::params_from_iter(&keep));
         if let Ok(mut ins) = tx.prepare("INSERT OR IGNORE INTO domains (domain, category) VALUES (?1, ?2)") {
             for (d, c) in &parsed { let _ = ins.execute(params![d, c]); }
         }
