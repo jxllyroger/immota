@@ -72,7 +72,7 @@ fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, St
         }
     } else if first.starts_with("POST /api/cfg") {
         let p: Vec<&str> = body.splitn(3, '\n').collect();
-        if p.len() == 3 { db::set_config(&conn, p[0].trim(), p[1].trim(), p[2].trim()); }
+        if p.len() == 3 { db::set_config(&conn, p[0].trim(), p[1].trim(), p[2].trim()); let _ = tx.send(tx.borrow().wrapping_add(1)); }
     } else if first.starts_with("POST /api/cat") {
         let _ = conn.execute("UPDATE categories SET blocked = 1 - blocked WHERE name = ?1", [body.trim()]);
         let _ = tx.send(tx.borrow().wrapping_add(1));
@@ -164,12 +164,12 @@ fn state_json(full: bool) -> String {
             fims.extend(rows.flatten());
         }
     }
-    let mut evs = Vec::new();
+    let tz_cfg = db::get_config(&conn, "ui", "tz", "auto"); let mut evs = Vec::new();
     if let Ok(mut st) = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT 25") {
         if let Ok(rows) = st.query_map([], |r| Ok(json!({
             "ts": ({
                 let raw = r.get::<_, String>(0)?;
-                let tz_cfg = db::get_config(&conn, "ui", "tz", "auto");
+                
                 chrono::DateTime::parse_from_rfc3339(&raw).map(|dt| {
                     if let Ok(hrs) = tz_cfg.trim().parse::<i32>() {
                         if let Some(off) = chrono::FixedOffset::east_opt(hrs.clamp(-12, 14) * 3600) {

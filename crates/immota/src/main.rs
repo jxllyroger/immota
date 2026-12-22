@@ -68,6 +68,13 @@ fn registered_modules() -> Vec<Arc<dyn SecurityModule>> {
     ]
 }
 
+fn detach_console() {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        windows_sys::Win32::System::Console::FreeConsole();
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -80,8 +87,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match cli.cmd {
-        Cmd::Tray => tray::run_tray(),
+        Cmd::Tray => {
+            detach_console();
+            tray::run_tray();
+        }
         Cmd::Daemon { bind } => {
+            detach_console();
             let (tx, rx) = watch::channel(0u64);
             for m in mods {
                 let r = rx.clone();
