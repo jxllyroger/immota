@@ -12,7 +12,12 @@ pub fn cmd<S: AsRef<OsStr>>(prog: S) -> Command {
     c
 }
 
-pub fn set_system_dns(enable: bool, fallback: &str) { if enable { if let Some(dns) = capture_dhcp_dns() { if let Ok(c) = crate::db::open() { crate::db::set_config(&c, "gate", "detected_upstream", &dns); } } }
+pub fn set_system_dns(enable: bool, fallback: &str) {
+    if enable && !sinkhole_answers() {
+        eprintln!("[ERR] Nothing is resolving on 127.0.0.1:53; system DNS left unchanged.");
+        return;
+    }
+ if enable { if let Some(dns) = capture_dhcp_dns() { if let Ok(c) = crate::db::open() { crate::db::set_config(&c, "gate", "detected_upstream", &dns); } } }
     #[cfg(target_os = "linux")]
     {
         let Ok(out) = cmd("nmcli").args(["-t", "-f", "NAME", "connection", "show", "--active"]).output() else { return };
@@ -157,4 +162,25 @@ pub fn capture_dhcp_dns() -> Option<String> {
         }
     }
     None
+}
+
+fn sinkhole_answers() -> bool {
+    use std::net::UdpSocket;
+    use std::time::Duration;
+    // DNS query: example.com, type A
+    let query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01";
+    let Ok(sock) = UdpSocket::bind("127.0.0.1:0") else { return false };
+    if sock.connect("127.0.0.1:53").is_err() || sock.set_read_timeout(Some(Duration::from_secs(1))).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..8 {
+        if sock.send(query).is_ok() {
+            if let Ok(n) = sock.recv(&mut buf) {
+                if n >= 12 && buf[..2] == query[..2] && buf[3] & 0x0f == 0 { return true; }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
 }
