@@ -1,11 +1,16 @@
 $ErrorActionPreference = "Stop"
 $Base = "https://github.com/jxllyroger/immota"
-$Res = Invoke-WebRequest -Uri "$Base/releases/latest" -MaximumRedirection 5 -UseBasicParsing
-$Tag = ($Res.BaseResponse.ResponseUri.AbsoluteUri -split '/tag/')[-1]
+$Tag = (Invoke-RestMethod -Uri "https://api.github.com/repos/jxllyroger/immota/releases/latest").tag_name
 
 $Dest = "$env:LOCALAPPDATA\immota\bin"
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-Invoke-RestMethod -Uri "$Base/releases/download/$Tag/immota-windows-x86_64.exe" -OutFile "$Dest\immota.exe"
+Invoke-RestMethod -Uri "$Base/releases/download/$Tag/immota-windows-x86_64.exe" -OutFile "$Dest\immota.new.exe"
+
+# Stop a running copy only after the download, while DNS still works.
+cmd /c "schtasks /End /TN Immota\immota >nul 2>&1"
+Get-Process immota -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Seconds 1
+Move-Item -Force "$Dest\immota.new.exe" "$Dest\immota.exe"
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath -notlike "*$Dest*") {

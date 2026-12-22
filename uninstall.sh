@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 DEST="$HOME/.local/bin"
+pkill -f 'immota tray' || true
 if [ -x "$DEST/immota" ]; then "$DEST/immota" uninstall || true; fi
 if [ "$(uname -s)" = "Linux" ] && [ -f "$DEST/immota" ]; then
   sudo setcap -r "$DEST/immota" 2>/dev/null || true
