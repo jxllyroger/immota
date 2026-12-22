@@ -89,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.cmd {
         Cmd::Tray => {
             detach_console();
-            tray::run_tray();
+            std::thread::spawn(tray::run_tray).join().expect("tray thread panicked");
         }
         Cmd::Daemon { bind } => {
             detach_console();
