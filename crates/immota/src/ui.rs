@@ -45,7 +45,7 @@ pub async fn serve(bind: &str, reload_tx: watch::Sender<u64>) {
             let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
             let (ct, out) = if first.starts_with("POST /api/lists/update") {
                 let n = gate::update_lists().await;
-                let _ = tx.send(tx.borrow().wrapping_add(1));
+                tx.send_modify(|v| *v = v.wrapping_add(1));
                 ("text/plain", format!("Updated {} domains", n))
             } else {
                 tokio::task::spawn_blocking(move || handle(&first, &body, &tx)).await.unwrap_or(("text/plain", "err".into()))
@@ -68,14 +68,14 @@ fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, St
                 let fb = db::get_config(&conn, "gate", "fallback", "auto");
                 os::set_system_dns(en == 1, &fb);
             }
-            let _ = tx.send(tx.borrow().wrapping_add(1));
+            tx.send_modify(|v| *v = v.wrapping_add(1));
         }
     } else if first.starts_with("POST /api/cfg") {
         let p: Vec<&str> = body.splitn(3, '\n').collect();
-        if p.len() == 3 { db::set_config(&conn, p[0].trim(), p[1].trim(), p[2].trim()); let _ = tx.send(tx.borrow().wrapping_add(1)); }
+        if p.len() == 3 { db::set_config(&conn, p[0].trim(), p[1].trim(), p[2].trim()); tx.send_modify(|v| *v = v.wrapping_add(1)); }
     } else if first.starts_with("POST /api/cat") {
         let _ = conn.execute("UPDATE categories SET blocked = 1 - blocked WHERE name = ?1", [body.trim()]);
-        let _ = tx.send(tx.borrow().wrapping_add(1));
+        tx.send_modify(|v| *v = v.wrapping_add(1));
     } else if first.starts_with("POST /api/ov") {
         if let Some((act, raw)) = body.split_once('\n') {
             let dom = raw.split(':').next().unwrap_or(raw).trim().to_lowercase();
@@ -88,7 +88,7 @@ fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, St
                     "allow" => { let _ = conn.execute("INSERT OR REPLACE INTO domains (domain, category) VALUES (?1, 'allow')", [&dom]); }
                     _ => { let _ = conn.execute("DELETE FROM domains WHERE domain = ?1 AND category IN ('manual','allow')", [&dom]); }
                 }
-                let _ = tx.send(tx.borrow().wrapping_add(1));
+                tx.send_modify(|v| *v = v.wrapping_add(1));
             }
         }
     } else if first.starts_with("POST /api/lists/add") {
