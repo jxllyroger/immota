@@ -23,37 +23,66 @@ fn open_dashboard() {
 }
 
 pub fn shield_pixels(active: bool, size: usize, bgra_order: bool) -> Vec<u8> {
-    let mut buf = vec![0u8; size * size * 4];
-    let s = size as f32;
-    let cx = s * 0.5;
-    let stroke = (s / 13.0).max(1.5);
-    let color: [u8; 3] = if active { [59, 130, 246] } else { [156, 163, 175] };
-
-    let sdf = |x: f32, y: f32| -> f32 {
-        let nx = (x - cx).abs() / (s * 0.36);
-        let ny = (y - s * 0.14) / (s * 0.72);
-        if ny < 0.0 || ny > 1.0 { return 1.0; }
-        let width = if ny < 0.45 { 1.0 } else { (1.0 - (ny - 0.45) / 0.55).max(0.0) };
-        nx - width
+    // Teal shield with a check when active, amber with pause bars when paused.
+    let (top, bottom): ([f32; 3], [f32; 3]) = if active {
+        ([45.0, 212.0, 191.0], [13.0, 118.0, 110.0])
+    } else {
+        ([251.0, 191.0, 36.0], [217.0, 119.0, 6.0])
     };
 
+    // Distance from point p to the line segment a-b, in unit coordinates.
+    fn seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+    }
+    let in_shield = |x: f32, y: f32| -> bool {
+        if !(0.04..=0.97).contains(&y) { return false; }
+        let half = if y < 0.20 {
+            0.44 * ((y - 0.04) / 0.16).min(1.0) * 0.75 + 0.11
+        } else if y < 0.50 {
+            0.44
+        } else {
+            let t = (y - 0.50) / 0.47;
+            0.44 * (1.0 - t * t).max(0.0).sqrt()
+        };
+        (x - 0.5).abs() <= half
+    };
+    let in_glyph = |x: f32, y: f32| -> bool {
+        let p = (x, y);
+        if active {
+            seg(p, (0.30, 0.49), (0.44, 0.63)).min(seg(p, (0.44, 0.63), (0.71, 0.34))) <= 0.065
+        } else {
+            seg(p, (0.39, 0.34), (0.39, 0.62)).min(seg(p, (0.61, 0.34), (0.61, 0.62))) <= 0.065
+        }
+    };
+
+    const SS: usize = 4; // supersampling per axis, for smooth edges
+    let mut buf = vec![0u8; size * size * 4];
     for y in 0..size {
         for x in 0..size {
-            let d = sdf(x as f32 + 0.5, y as f32 + 0.5);
-            let idx = (y * size + x) * 4;
-            if d <= 0.0 {
-                let border = d > -(stroke / (s * 0.36));
-                let (r, g, b, a) = if border {
-                    (color[0], color[1], color[2], 255u8)
-                } else {
-                    (17u8, 18u8, 20u8, 235u8)
-                };
-                if bgra_order {
-                    buf[idx] = b; buf[idx + 1] = g; buf[idx + 2] = r; buf[idx + 3] = a;
-                } else {
-                    buf[idx] = a; buf[idx + 1] = r; buf[idx + 2] = g; buf[idx + 3] = b;
+            let (mut inside, mut glyph) = (0u32, 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / size as f32;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / size as f32;
+                    if in_shield(u, v) {
+                        inside += 1;
+                        if in_glyph(u, v) { glyph += 1; }
+                    }
                 }
             }
+            if inside == 0 { continue; }
+            let t = y as f32 / size as f32;
+            let w = glyph as f32 / inside as f32;
+            let mix = |i: usize| {
+                let base = top[i] + (bottom[i] - top[i]) * t;
+                (base + (255.0 - base) * w).round() as u8
+            };
+            let (r, g, b) = (mix(0), mix(1), mix(2));
+            let a = (inside * 255 / (SS * SS) as u32) as u8;
+            let px = if bgra_order { [b, g, r, a] } else { [a, r, g, b] };
+            buf[(y * size + x) * 4..][..4].copy_from_slice(&px);
         }
     }
     buf
@@ -68,11 +97,15 @@ pub fn run_tray() {
         fn id(&self) -> String { "immota-tray".into() }
         fn title(&self) -> String { "Immota Security".into() }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            vec![ksni::Icon {
-                width: 32,
-                height: 32,
-                data: shield_pixels(is_active(), 32, false),
-            }]
+            let act = is_active();
+            [22, 32, 64]
+                .into_iter()
+                .map(|n| ksni::Icon {
+                    width: n,
+                    height: n,
+                    data: shield_pixels(act, n as usize, false),
+                })
+                .collect()
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::*;

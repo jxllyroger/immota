@@ -20,12 +20,24 @@ TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE/releases/latest" | s
 DEST="$HOME/.local/bin"
 mkdir -p "$DEST"
 
-curl -fsSL "$BASE/releases/download/$TAG/immota-$OS_TAG-$ARCH_TAG" -o "$DEST/immota"
-chmod +x "$DEST/immota"
+# Download beside the target, then rename: this works even while the old binary is running.
+TMP=$(mktemp "$DEST/.immota.XXXXXX")
+trap 'rm -f "$TMP"' EXIT
+curl -fsSL "$BASE/releases/download/$TAG/immota-$OS_TAG-$ARCH_TAG" -o "$TMP"
+chmod 755 "$TMP"
+mv -f "$TMP" "$DEST/immota"
+pkill -f 'immota tray' || true
 
 if [ "$OS_TAG" = "linux" ]; then
   sudo setcap 'cap_net_bind_service=+ep' "$DEST/immota" || true
 fi
 
 "$DEST/immota" setup
+
+# Restart so an already running service picks up the new binary.
+if [ "$OS_TAG" = "linux" ]; then
+  systemctl --user restart immota.service
+else
+  launchctl kickstart -k "gui/$(id -u)/com.immotatech.immota" || true
+fi
 echo "[SYS] Installed Immota $TAG ($OS_TAG-$ARCH_TAG)"
