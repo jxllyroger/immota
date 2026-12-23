@@ -54,8 +54,7 @@ pre{margin:0;background:var(--bg);border-radius:8px;padding:12px;overflow:auto;f
   <nav>
     <button class="tab act" data-tab="ov"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 15h8v6H3z"/></svg>Overview</button>
     <button class="tab" data-tab="gate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Traffic &amp; DNS</button>
-    <button class="tab" data-tab="fw"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 12h18M9 5v7M15 12v7"/></svg>Firewall</button>
-    <button class="tab" data-tab="sys"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Integrity &amp; Sockets</button>
+    <button class="tab" data-tab="sys"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Sockets</button>
     <button class="tab" data-tab="cfg"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
   </nav>
   <button id="thm">Theme</button>
@@ -66,12 +65,9 @@ pre{margin:0;background:var(--bg);border-radius:8px;padding:12px;overflow:auto;f
   <div id="hero"></div>
   <div class="stats">
     <div class="stat"><small>Outbound blocked</small><b id="k_out">0</b></div>
-    <div class="stat"><small>Inbound blocked</small><b id="k_in">0</b></div>
-    <div class="stat"><small>Active IP bans</small><b id="k_ban">0</b></div>
     <div class="stat"><small>Active rules</small><b id="k_rul">0</b></div>
   </div>
   <div class="card"><h3>Recent security events</h3><div id="evs"></div></div>
-  <div class="card"><h3>Active host bans</h3><div id="ov_bans"></div></div>
 </section>
 <section id="p_gate" class="pane">
   <h1>Traffic &amp; DNS</h1>
@@ -87,32 +83,16 @@ pre{margin:0;background:var(--bg);border-radius:8px;padding:12px;overflow:auto;f
     <div id="lists"></div>
   </div>
 </section>
-<section id="p_fw" class="pane">
-  <h1>Firewall</h1>
-  <div class="card"><h3>Manual IP ban</h3>
-    <div class="bar"><input id="fw_ip" class="grow" placeholder="192.168.1.99"><input id="fw_ttl" value="3600" style="width:100px" title="TTL in seconds">
-      <button class="bad-btn" data-a="ban">Ban IP</button><button data-a="prune">Prune expired</button></div>
-    <div id="bans"></div>
-  </div>
-  <div class="card"><h3>Host firewall state</h3><pre id="fw_stat">Loading...</pre></div>
-</section>
 <section id="p_sys" class="pane">
-  <h1>Integrity &amp; Sockets</h1>
-  <div class="card"><h3>File integrity monitor</h3>
-    <div class="bar"><input id="fim_p" class="grow" placeholder="/etc/ssh/sshd_config">
-      <button data-a="watch">Watch path</button><button data-a="baseline">Re-baseline</button><button class="pri" data-a="scan">Scan now</button></div>
-    <div id="fims"></div>
-  </div>
+  <h1>Sockets</h1>
   <div class="card"><h3>Active network sockets</h3><pre id="socks">Loading...</pre></div>
 </section>
 <section id="p_cfg" class="pane">
   <h1>Settings</h1>
   <div class="card"><h3>Security modules</h3><div id="mods"></div></div>
-  <div class="card"><h3>Resolvers and inbound WAF</h3>
+  <div class="card"><h3>Resolvers</h3>
     <div class="field"><label for="g_up">Upstream DNS (ip:port)</label><input id="g_up"><button data-a="save" data-v="gate upstream g_up">Save</button></div>
     <div class="field"><label for="g_fb">Fallback DNS</label><input id="g_fb"><button data-a="save" data-v="gate fallback g_fb">Save</button></div>
-    <div class="field"><label for="w_tgt">WAF target</label><input id="w_tgt"><button data-a="save" data-v="wall target w_tgt">Save</button></div>
-    <div class="field"><label for="w_rpm">WAF max requests/min</label><input id="w_rpm"><button data-a="save" data-v="wall rpm w_rpm">Save</button></div>
     <div class="field"><label for="u_tz">Timezone (auto or -6)</label><input id="u_tz"><button data-a="save" data-v="ui tz u_tz">Save</button></div>
   </div>
 </section>
@@ -133,22 +113,19 @@ let saved;try{saved=localStorage.getItem("immota_theme");}catch(e){}
 theme(saved||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
 $("thm").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";try{localStorage.setItem("immota_theme",t);}catch(e){}theme(t);};
 async function load(init){
-  const full=init||["p_fw","p_sys"].includes(document.querySelector(".pane.act").id);
+  const full=init||document.querySelector(".pane.act").id==="p_sys";
   let r;try{r=await(await fetch(full?"/api/state?full=1":"/api/state")).json();}catch(e){toast("Can't reach the Immota daemon");return;}
-  $("k_out").textContent=r.kpi.out_blk.toLocaleString();$("k_in").textContent=r.kpi.in_blk.toLocaleString();
-  $("k_ban").textContent=r.kpi.bans;$("k_rul").textContent=r.kpi.rules.toLocaleString();
-  if(init){for(const[i,k]of[["g_up","g_up"],["g_fb","g_fb"],["w_tgt","w_tgt"],["w_rpm","w_rpm"],["u_tz","tz"]])$(i).value=r.cfg[k]||"auto";}
+  $("k_out").textContent=r.kpi.out_blk.toLocaleString();
+  $("k_rul").textContent=r.kpi.rules.toLocaleString();
+  if(init){for(const[i,k]of[["g_up","g_up"],["g_fb","g_fb"],["u_tz","tz"]])$(i).value=r.cfg[k]||"auto";}
   const gate=r.mods.find(m=>m.id==="gate"),on=!gate||gate.en;
   put("hero",`<div class="hero ${on?"":"off"}"><svg viewBox="0 0 24 24"><use href="#shield"/></svg><div><h2>DNS filtering is ${on?"on":"paused"}</h2><p>${on?"Listed domains are being blocked.":"Domains are not being filtered."}</p></div>${btn("mod","gate "+(on?0:1),on?"Pause":"Resume",on?"":"pri")}</div>`);
   put("evs",list(r.evs,e=>`<div class="row"><span class="pill ${e.act==="ALLOW"?"":"bad"}">${esc(e.dir)} ${esc(e.act)}</span><div class="grow">${esc(e.target)}<div class="sub">${esc(e.mod)} · ${esc(e.reason)}</div></div><span class="sub">${esc(e.ts)}</span></div>`,"No events yet."));
-  const bans=list(r.bans,b=>`<div class="row"><span class="pill bad">BAN</span><div class="grow">${esc(b.ip)}<div class="sub">${esc(b.reason)} · expires ${esc(b.exp)}</div></div>${btn("unban",b.ip,"Unban")}</div>`,"No active bans.");
-  put("ov_bans",bans);put("bans",bans);
   put("cats",list(r.cats,c=>`<div class="row"><div class="grow">${esc(c.name)}<div class="sub">${c.blk?"Blocking":"Allowed"}</div></div>${sw("cat",c.name,c.blk,"Block "+c.name)}</div>`,"No categories yet."));
   put("ovs",list(r.ovs,o=>`<div class="row"><span class="pill ${o.cat==="allow"?"":"bad"}">${o.cat==="allow"?"ALLOW":"BLOCK"}</span><div class="grow">${esc(o.dom)}</div>${btn("rmov",o.dom,"Remove","bad-btn")}</div>`,"No exceptions."));
   put("lists",list(r.lists,l=>`<div class="row"><span class="pill">${esc(l.cat)}</span><div class="grow sub">${esc(l.url)}</div>${btn("rmlist",l.id,"Remove","bad-btn")}</div>`,"No subscriptions."));
-  put("fims",list(r.fims,f=>`<div class="row"><div class="grow">${esc(f.path)}<div class="sub">sha256 ${esc(f.hash.slice(0,16))}…</div></div>${btn("unwatch",f.path,"Remove","bad-btn")}</div>`,"No files watched."));
   put("mods",list(r.mods,m=>`<div class="row"><div class="grow">${esc(m.id)} <span class="pill">${esc(m.dir)}</span><div class="sub">${esc(m.summary)}</div></div>${sw("mod",m.id+" "+(m.en?0:1),m.en,"Enable "+m.id)}</div>`,"No modules."));
-  if(r.fw_stat)$("fw_stat").textContent=r.fw_stat;if(r.socks)$("socks").textContent=r.socks;
+  if(r.socks)$("socks").textContent=r.socks;
 }
 const take=id=>$(id).value.trim();
 const clear=(...ids)=>ids.forEach(i=>$(i).value="");
@@ -161,13 +138,6 @@ const actions={
   async addlist(){const c=take("ncat"),u=take("nurl");if(c&&u){await post("/api/lists/add",c,u);clear("ncat","nurl");}},
   rmlist:v=>post("/api/lists/rm",v),
   async update(){toast("Pulling blocklists...");toast(await post("/api/lists/update",""));},
-  async ban(){const ip=take("fw_ip");if(ip){await post("/api/ban","ban",ip,take("fw_ttl")||"3600");clear("fw_ip");}},
-  unban:v=>post("/api/ban","unban",v),
-  prune:()=>post("/api/ban","prune"),
-  async watch(){const p=take("fim_p");if(p){await post("/api/fim","add",p);clear("fim_p");}},
-  unwatch:v=>post("/api/fim","rm",v),
-  baseline:async()=>{if(confirm("Accept the current files as the new baseline?")){await post("/api/fim","init","");toast("Baseline updated");}},
-  scan:async()=>toast(await post("/api/fim","scan","")),
   async save(v){const[m,k,id]=v.split(" ");await post("/api/cfg",m,k,take(id));toast("Saved");}
 };
 document.addEventListener("click",async e=>{

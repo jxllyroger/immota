@@ -1,4 +1,4 @@
-use crate::{fim, gate, guard};
+use crate::gate;
 use immota_core::{db, os};
 use rusqlite::params;
 use serde_json::json;
@@ -98,24 +98,6 @@ fn handle(first: &str, body: &str, tx: &watch::Sender<u64>) -> (&'static str, St
         }
     } else if first.starts_with("POST /api/lists/rm") {
         let _ = conn.execute("DELETE FROM list_sources WHERE id = ?1", [body.trim()]);
-    } else if first.starts_with("POST /api/ban") {
-        let p: Vec<&str> = body.splitn(3, '\n').collect();
-        if p[0].trim() == "unban" && p.len() > 1 { guard::unban_ip(p[1].trim()); }
-        else if p[0].trim() == "prune" { guard::prune_expired(); }
-        else if p.len() >= 2 { guard::ban_ip(p[1].trim(), "manual_ban", p.get(2).and_then(|s| s.trim().parse().ok()).unwrap_or(3600)); }
-    } else if first.starts_with("POST /api/fim") {
-        if let Some((act, path)) = body.split_once('\n') {
-            match act.trim() {
-                "add" => {
-                    if let Some(h) = fim::hash_file(std::path::Path::new(path.trim())) {
-                        let _ = conn.execute("INSERT OR REPLACE INTO fim_paths (path, sha256) VALUES (?1, ?2)", params![path.trim(), h]);
-                    }
-                }
-                "rm" => { let _ = conn.execute("DELETE FROM fim_paths WHERE path = ?1", [path.trim()]); }
-                "init" => fim::baseline_all(),
-                _ => { return ("text/plain", format!("Scan complete ({} alerts)", fim::scan_once())); }
-            }
-        }
     }
     ("text/plain", "ok".into())
 }
@@ -124,7 +106,6 @@ fn state_json(full: bool) -> String {
     let Ok(conn) = db::open() else { return "{}".into() };
     let rules_count: i64 = conn.query_row("SELECT COUNT(*) FROM domains", [], |r| r.get(0)).unwrap_or(0);
     let out_blk: i64 = conn.query_row("SELECT COUNT(*) FROM events WHERE dir='OUT' AND act='BLOCK'", [], |r| r.get(0)).unwrap_or(0);
-    let in_blk: i64 = conn.query_row("SELECT COUNT(*) FROM events WHERE dir='IN' AND act='BLOCK'", [], |r| r.get(0)).unwrap_or(0);
 
     let mut mods = Vec::new();
     if let Ok(mut st) = conn.prepare("SELECT id, direction, summary, enabled FROM modules ORDER BY id") {
@@ -150,20 +131,6 @@ fn state_json(full: bool) -> String {
             ovs.extend(rows.flatten());
         }
     }
-    let mut bans = Vec::new();
-    if let Ok(mut st) = conn.prepare("SELECT ip, reason, expires_at FROM bans ORDER BY ts DESC") {
-        if let Ok(rows) = st.query_map([], |r| {
-            let exp: String = r.get(2)?;
-            let exps = if exp.len() >= 19 { exp[11..19].to_string() } else { "never".into() };
-            Ok(json!({"ip": r.get::<_,String>(0)?, "reason": r.get::<_,String>(1)?, "exp": exps}))
-        }) { bans.extend(rows.flatten()); }
-    }
-    let mut fims = Vec::new();
-    if let Ok(mut st) = conn.prepare("SELECT path, sha256 FROM fim_paths ORDER BY path") {
-        if let Ok(rows) = st.query_map([], |r| Ok(json!({"path": r.get::<_,String>(0)?, "hash": r.get::<_,String>(1)?}))) {
-            fims.extend(rows.flatten());
-        }
-    }
     let tz_cfg = db::get_config(&conn, "ui", "tz", "auto"); let mut evs = Vec::new();
     if let Ok(mut st) = conn.prepare("SELECT ts, module, dir, act, target, reason FROM events ORDER BY id DESC LIMIT 25") {
         if let Ok(rows) = st.query_map([], |r| Ok(json!({
@@ -184,15 +151,13 @@ fn state_json(full: bool) -> String {
     }
 
     json!({
-        "kpi": { "out_blk": out_blk, "in_blk": in_blk, "bans": bans.len(), "fims": fims.len(), "rules": rules_count },
+        "kpi": { "out_blk": out_blk, "rules": rules_count },
         "cfg": {
             "g_up": db::get_config(&conn, "gate", "upstream", "1.1.1.1:53"),
             "g_fb": db::get_config(&conn, "gate", "fallback", "auto"),
-            "w_tgt": db::get_config(&conn, "wall", "target", "127.0.0.1:3000"),
-            "w_rpm": db::get_config(&conn, "wall", "rpm", "60"),
             "tz": db::get_config(&conn, "ui", "tz", "auto"),
         },
-        "mods": mods, "cats": cats, "lists": lists, "ovs": ovs, "bans": bans, "fims": fims, "evs": evs,
-        "fw_stat": if full { os::firewall_status() } else { String::new() }, "socks": if full { os::active_sockets() } else { String::new() }
+        "mods": mods, "cats": cats, "lists": lists, "ovs": ovs, "evs": evs,
+        "socks": if full { os::active_sockets() } else { String::new() }
     }).to_string()
 }

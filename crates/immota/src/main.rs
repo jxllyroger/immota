@@ -1,11 +1,8 @@
 mod tray;
-mod fim;
 mod gate;
-mod guard;
 mod setup;
 mod ui;
 mod ui_html;
-mod wall;
 
 use clap::{Parser, Subcommand};
 use immota_core::{db, os, SecurityModule};
@@ -28,9 +25,9 @@ enum Cmd {
         #[arg(short, long, default_value = "127.0.0.1:8085")]
         bind: String,
     },
-    /// Install background service, pull rules, and baseline files
+    /// Install background service and pull rules
     Setup,
-    /// Stop service, restore DNS, and flush firewall rules
+    /// Stop service, and restore DNS
     Uninstall,
     /// Manage pluggable security modules
     Mod {
@@ -42,14 +39,6 @@ enum Cmd {
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
     },
-    /// Ban an IP address immediately
-    Ban {
-        ip: String,
-        #[arg(short, long, default_value_t = 3600)]
-        ttl: i64,
-    },
-    /// Unban an IP address
-    Unban { ip: String },
 }
 
 #[derive(Subcommand)]
@@ -62,9 +51,6 @@ enum ModCmd {
 fn registered_modules() -> Vec<Arc<dyn SecurityModule>> {
     vec![
         Arc::new(gate::GateModule),
-        Arc::new(wall::WallModule),
-        Arc::new(guard::GuardModule),
-        Arc::new(fim::FimModule),
     ]
 }
 
@@ -140,14 +126,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let t = if ts.len() >= 19 { &ts[11..19] } else { &ts };
                 println!("[{}] [{}] {:<3} {:<5} {} ({})", t, m, d, a, tgt, rsn);
             }
-        }
-        Cmd::Ban { ip, ttl } => {
-            guard::ban_ip(&ip, "cli_ban", ttl);
-            println!("[BLK] Banned {} (ttl={}s)", ip, ttl);
-        }
-        Cmd::Unban { ip } => {
-            guard::unban_ip(&ip);
-            println!("[OK ] Unbanned {}", ip);
         }
     }
     Ok(())
