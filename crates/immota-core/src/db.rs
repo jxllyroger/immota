@@ -40,16 +40,6 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
             target TEXT NOT NULL,
             reason TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS bans (
-            ip TEXT PRIMARY KEY,
-            reason TEXT NOT NULL,
-            ts TEXT NOT NULL,
-            expires_at TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS fim_paths (
-            path TEXT PRIMARY KEY,
-            sha256 TEXT NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS categories (
             name TEXT PRIMARY KEY,
             blocked INTEGER NOT NULL DEFAULT 1
@@ -62,7 +52,8 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
         CREATE TABLE IF NOT EXISTS domains (
             domain TEXT PRIMARY KEY,
             category TEXT NOT NULL
-        );"
+        );
+        DELETE FROM modules WHERE id IN ('wall', 'guard', 'fim');"
     )?;
     Ok(conn)
 }

@@ -1,4 +1,4 @@
-use crate::{fim, gate, guard};
+use crate::gate;
 use immota_core::{db, os};
 use std::path::PathBuf;
 
@@ -10,17 +10,12 @@ pub async fn install_all() {
             db::set_config(&conn, "gate", "upstream", "1.1.1.1:53");
         }
         db::set_config(&conn, "gate", "fallback", "auto");
-        db::set_config(&conn, "wall", "target", "127.0.0.1:3000");
-        db::set_config(&conn, "wall", "rpm", "60");
         gate::seed_defaults(&conn);
     }
 
     println!("[SYS] Syncing DNS blocklists...");
     let count = gate::update_lists().await;
     println!("[SYS] Loaded {} domains into blocklist.", count);
-
-    println!("[SYS] Baselining critical system files...");
-    fim::baseline_all();
 
     println!("[SYS] Registering background service & tray...");
     #[cfg(target_os = "linux")]
@@ -93,7 +88,6 @@ pub async fn install_all() {
 pub fn uninstall_all() {
     let fb = db::open().map(|c| db::get_config(&c, "gate", "fallback", "auto")).unwrap_or_else(|_| "auto".into());
     os::set_system_dns(false, &fb);
-    guard::flush_all();
 
     #[cfg(target_os = "linux")]
     if let Ok(home) = std::env::var("HOME") {
@@ -117,5 +111,5 @@ pub fn uninstall_all() {
         let _ = os::cmd("schtasks").args(["/Delete", "/TN", "Immota", "/F"]).status();
         let _ = os::cmd("reg").args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "ImmotaTray", "/f"]).status();
     }
-    println!("[SYS] Immota services, DNS, and firewall rules cleanly removed.");
+    println!("[SYS] Immota services and DNS settings cleanly removed.");
 }

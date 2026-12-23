@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::process::{Command, Output};
+use std::process::Command;
 
 pub fn cmd<S: AsRef<OsStr>>(prog: S) -> Command {
     let mut c = Command::new(prog);
@@ -70,43 +70,6 @@ pub fn set_system_dns(enable: bool, fallback: &str) {
         }
         let _ = cmd("ipconfig").arg("/flushdns").status();
     }
-}
-
-pub fn apply_firewall_ban(ip: &str, ban: bool) -> bool {
-    if ip.parse::<std::net::IpAddr>().is_err() { return false; }
-    #[cfg(target_os = "linux")]
-    {
-        let op = if ban { vec!["-n", "/usr/sbin/ufw", "insert", "1", "deny", "from", ip] }
-                 else { vec!["-n", "/usr/sbin/ufw", "delete", "deny", "from", ip] };
-        cmd("sudo").args(&op).status().map(|s| s.success()).unwrap_or(false)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let flag = if ban { "add" } else { "delete" };
-        cmd("sudo").args(["-n", "/sbin/pfctl", "-t", "immota_bans", "-T", flag, ip])
-            .status().map(|s| s.success()).unwrap_or(false)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let rule = format!("ImmotaBan_{}", ip);
-        if ban {
-            cmd("netsh").args(["advfirewall", "firewall", "add", "rule", &format!("name={}", rule), "dir=in", "action=block", &format!("remoteip={}", ip)])
-                .status().map(|s| s.success()).unwrap_or(false)
-        } else {
-            cmd("netsh").args(["advfirewall", "firewall", "delete", "rule", &format!("name={}", rule)])
-                .status().map(|s| s.success()).unwrap_or(false)
-        }
-    }
-}
-
-pub fn firewall_status() -> String {
-    #[cfg(target_os = "linux")]
-    let out: Result<Output, _> = cmd("sudo").args(["-n", "/usr/sbin/ufw", "status"]).output();
-    #[cfg(target_os = "macos")]
-    let out: Result<Output, _> = cmd("sudo").args(["-n", "/sbin/pfctl", "-t", "immota_bans", "-T", "show"]).output();
-    #[cfg(target_os = "windows")]
-    let out: Result<Output, _> = cmd("netsh").args(["advfirewall", "show", "allprofiles", "state"]).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 pub fn active_sockets() -> String {
